@@ -20,6 +20,12 @@
 
 static const char *TAG = "timesync";
 
+// A sync that moves the clock by more than this gives a warning (drift between two syncs is
+// much smaller: hub.ntp_offset_ms in Carbon).
+#define TIMESYNC_STEP_WARN_US (500 * 1000)
+// After the first sync of a boot: ask again after this time (see resync_cb()).
+#define TIMESYNC_RESYNC_US (1000 * 1000)
+
 static SemaphoreHandle_t s_lock;   // timesync_apply() runs in the console and the event task
 static bool s_inited;
 static bool s_from_config;
@@ -29,9 +35,24 @@ static uint32_t s_sync_count;
 static int64_t s_sync_wall_us, s_sync_mono_us;   // at the last sync
 static int64_t s_offset_us;
 static bool s_offset_valid;
+static esp_timer_handle_t s_resync;
 // lwIP keeps only the pointer to a server name (sntp_setservername() does not copy) and
 // resolves the name again on every request, so the names must outlive timesync_apply().
 static char s_servers[APPCFG_NTP_MAX][sizeof(((appcfg_t *)0)->ntp[0])];
+
+// The first sync of a boot starts from 1970. lwIP skips the round-trip correction when the
+// step is more than about 34 years (lwip sntp.c, sntp_process()), so that sync sets the
+// transmit time of the server as it is. A second request, with our clock near the server
+// time, gets the correction (SNTP_COMP_ROUNDTRIP, set in ../../CMakeLists.txt).
+static void resync_cb(void *arg)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);   // not while timesync_apply() stops SNTP
+    if (s_inited) {
+        ESP_LOGI(TAG, "event=resync hint=\"first sync of a boot has no round-trip correction\"");
+        esp_sntp_restart();
+    }
+    xSemaphoreGive(s_lock);
+}
 
 static void on_sync(struct timeval *tv)
 {
@@ -48,11 +69,38 @@ static void on_sync(struct timeval *tv)
     s_synced = true;
     s_last_sync = tv->tv_sec;
     s_sync_count++;
+    // The configured servers (this runs in the lwIP thread: plain reads of the lwIP table, no
+    // lock). lwIP does not tell which one answered; with DHCP there is normally one.
+    char srv[TIMESYNC_SLOTS * 48] = "";
+    for (int i = 0; i < TIMESYNC_SLOTS; i++) {
+        const char *name = esp_sntp_getservername(i);
+        const ip_addr_t *ip = esp_sntp_getserver(i);
+        char one[48] = "";
+        if (name && name[0]) {
+            strlcpy(one, name, sizeof(one));
+        } else if (ip && !ip_addr_isany(ip)) {
+            ipaddr_ntoa_r(ip, one, sizeof(one));
+        }
+        if (one[0]) {
+            if (srv[0]) {
+                strlcat(srv, ",", sizeof(srv));
+            }
+            strlcat(srv, one, sizeof(srv));
+        }
+    }
     if (s_offset_valid) {
-        ESP_LOGI(TAG, "event=synced utc=%lld offset_ms=%.1f syncs=%lu", (long long)tv->tv_sec, s_offset_us / 1000.0,
-                 (unsigned long)s_sync_count);
+        ESP_LOGI(TAG, "event=synced utc=%lld offset_ms=%.1f syncs=%lu servers=%s", (long long)tv->tv_sec,
+                 s_offset_us / 1000.0, (unsigned long)s_sync_count, srv[0] ? srv : "-");
+        if (llabs(s_offset_us) > TIMESYNC_STEP_WARN_US) {
+            ESP_LOGW(TAG, "event=clock_step offset_ms=%.1f hint=\"the clock was wrong by this much\"",
+                     s_offset_us / 1000.0);
+        }
     } else {
-        ESP_LOGI(TAG, "event=synced utc=%lld syncs=%lu", (long long)tv->tv_sec, (unsigned long)s_sync_count);
+        ESP_LOGI(TAG, "event=synced utc=%lld syncs=%lu servers=%s", (long long)tv->tv_sec,
+                 (unsigned long)s_sync_count, srv[0] ? srv : "-");
+    }
+    if (s_sync_count == 1 && s_resync) {
+        esp_timer_start_once(s_resync, TIMESYNC_RESYNC_US);
     }
     esp_event_post(APP_EVENT, APP_EVENT_TIME_SYNCED, NULL, 0, 0);
 }
@@ -138,6 +186,8 @@ static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
 esp_err_t timesync_start(void)
 {
     s_lock = xSemaphoreCreateMutex();
+    const esp_timer_create_args_t ta = {.callback = resync_cb, .name = "sntp_resync"};
+    ESP_ERROR_CHECK(esp_timer_create(&ta, &s_resync));
     esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, on_wifi_disconnect, NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_got_ip, NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_GOT_IP6, on_got_ip, NULL);

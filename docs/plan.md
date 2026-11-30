@@ -63,8 +63,20 @@ Thomas, 2026-11-25 and 2026-11-26:
 - KNX addresses: individual addresses 1.2.30 to 1.2.39 for the hubs, one address for each
   hub. Group addresses 8/0/10 to 8/0/99 for tests. The test network (FRITZ!Box,
   192.168.178.0/24) has no KNX router and no knxToDbWriter.
-- Alarms, for example low battery and dew point: the node with a display shows its alarms.
-  All hubs show the alarms of all nodes.
+- Alarms (Thomas, 2026-11-27): low battery, dew point, low water level, dry soil and no data
+  from a node. The node with a display shows its alarms. The node sends its alarms to the
+  hubs, and all hubs show the alarms of all nodes. Each alarm also goes to syslog as a
+  warning.
+  - Dew point alarm on the node: the same rule as on the hub. The node calculates the dew
+    point from its SHT4x. The alarm comes when one of its temperature sensors is 1 K or less
+    above the dew point. The hub has this rule for its own sensors (VERIFIED:
+    `hub/components/sensors/sensors.c`, `DEW_MARGIN_C 1.0f`, syslog `event=condensation_risk`).
+  - Alarm limits: in the registry on the primary hub, one set for each node. The primary hub
+    sends copies to the other hubs and to the node.
+  - No data from a node: the hubs give a warning after 10 minutes and an alarm after 30
+    minutes without a packet (Thomas, 2026-11-30).
+- The test with the KNX router: at a subsequent time. Step 4 starts when Thomas has the
+  second hub.
 
 ## Radio: Bluetooth LE
 
@@ -122,6 +134,8 @@ How it operates:
 - Time: the hub sends UTC and the POSIX time zone string. The node calculates the summer
   time. A 32.768 kHz crystal with 20 ppm gives approximately 2 s each day (ASSUMPTION: crystal
   data). One time sync each day is sufficient for a display in minutes.
+- The time of the hub: after a boot, the difference between the hub clock and an NTP server
+  is approximately 20 ms or less (VERIFIED 2026-11-27, `hub/tools/clock_check.py`, see `hub/docs/plan.md`, "Time").
 - Pairing: a new node sends packets with a flag "no pairing". The hub shows "new node". The
   operator gives the name on the hub. The hub writes the name and a new key to the node.
 
@@ -219,16 +233,4 @@ Each step has a result that Thomas can see.
 
 ## Open questions
 
-- Dew point alarm: which comparison. Proposal: the dew point of the air (SHT4x temperature
-  and humidity) against a surface temperature (a DS18B20 at the window or the wall). Alarm
-  when the surface temperature is less than the dew point plus a margin.
-- Alarm limits: where are they set. Proposal: in the registry on the primary hub, one set for
-  each node, with copies to the other hubs and to the node.
-- Alarm list: low battery and dew point. Are other alarms necessary (for example low water
-  level, dry soil, no data from a node)? Do the hubs also send alarms to syslog?
-- KNX: when and where is the test with the KNX router.
-- Hub time: after the first time sync after a boot, the clock was 4 s behind (see
-  `hub/docs/plan.md`). Correct this before step 7, because the nodes receive the time from the
-  primary hub.
-
-The open questions are also in the chat of 2026-11-26. Their answers go into "Decisions".
+- None at this time. The answers of 2026-11-26 and 2026-11-27 are in "Decisions".

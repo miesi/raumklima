@@ -238,8 +238,25 @@ has two controllers).
   `offset_ms=4029.5`. ESP-IDF 6.1.1 lwIP has `SNTP_COMP_ROUNDTRIP 0` and
   `SNTP_CHECK_RESPONSE 0` (VERIFIED: `lwip/src/include/lwip/apps/sntp_opts.h`, no override
   in the ESP port). Thus lwIP sets the transmit time of the server without a correction for
-  the time on the network. It also accepts a reply to an earlier request. ASSUMPTION: a reply
-  that arrived 4 s after its request caused the error.
+  the time on the network. It also accepts a reply to an earlier request.
+- Carbon history 2026-11-18 to 2026-11-26 (VERIFIED: `hub.ntp_offset_ms`, 7259 points): median
+  2 ms, steps of 232 ms, 260 ms and 4029 ms.
+- Correction 2026-11-27: `SNTP_CHECK_RESPONSE=2` and `SNTP_COMP_ROUNDTRIP=1` for the lwIP
+  component (`CMakeLists.txt`). lwIP does not correct a step of more than about 34 years
+  (VERIFIED: `lwip/src/apps/sntp/sntp.c`, `sntp_process()`). The first sync of a boot starts
+  from 1970, thus it has no correction. Thus `timesync.c` sends a second request 1 s after
+  the first sync.
+  Each sync records the servers. A step of more than 500 ms gives the warning
+  `event=clock_step`.
+- Test 2026-11-27 with `tools/clock_check.py` (reset, first sync, `show time` against the Mac
+  clock, Mac clock -1 to -2 ms against ntp.1und1.de). The serial line adds approximately
+  15 to 25 ms, thus "-15 to -25 ms" is the same time (VERIFIED):
+  - Before the correction, 5 boots: -11 to -17 ms. The 4 s step did not occur again.
+  - After the correction, 5 boots: -15 to -23 ms after the second sync. In one boot the first
+    sync was 2185 ms incorrect. The second sync corrected it and gave `event=clock_step`. In a
+    different boot the first sync was 32.5 ms incorrect.
+  - ASSUMPTION: the reply to the first request after the Wi-Fi connection sometimes comes
+    some seconds late. The cause is not known. The correction makes it unimportant.
 
 ### Derived values
 
@@ -443,11 +460,8 @@ Design, facts and test results: `../../docs/plan.md`, section "KNX". In the hub:
 
 ### Next hub tasks
 
-- Time sync: set `SNTP_CHECK_RESPONSE=2` and `SNTP_COMP_ROUNDTRIP=1` for the lwIP component
-  (the two are `#if !defined` in `sntp_opts.h`). Record the server of each sync. Then examine
-  the offset of the first sync after a boot. This is necessary before the nodes receive the
-  time from the hub (`../../docs/plan.md`, step 7).
-- Roles between hubs, mDNS, receiver for nodes: see `../../docs/plan.md`.
+- Roles between hubs, mDNS, receiver for nodes: see `../../docs/plan.md`. Step 4 starts when
+  Thomas has the second hub.
 
 ### Later, in this structure
 

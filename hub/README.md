@@ -253,6 +253,10 @@ for more than 20 s, a "NETWORK DOWN" overlay appears.
 - Time zone `CET-1CEST,M3.5.0,M10.5.0/3` (CET/CEST, EU summer time rule). `show tz` prints the
   next switches as the device computes them. A changed rule is a console command
   (`set tz <posix>`, `save`), not a firmware update.
+- SNTP with round-trip correction (`SNTP_COMP_ROUNDTRIP`). The first sync of a boot has no
+  correction (the clock starts at 1970), thus the hub sends a second request 1 s after it. A step of more than
+  500 ms gives the warning `event=clock_step`. `show time` prints UTC with ms;
+  `tools/clock_check.py` compares it with the clock of the Mac after a reset.
 
 ## License
 

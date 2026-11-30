@@ -352,6 +352,26 @@ static void show_tz(void)
     }
 }
 
+// The clock first, so that the printed time is as near as possible to the time the line goes
+// out on the UART. A receiver that notes its own time at the line compares the two clocks.
+static void show_time(void)
+{
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    struct tm tm;
+    char b[24];
+    gmtime_r(&tv.tv_sec, &tm);
+    strftime(b, sizeof(b), "%Y-%m-%dT%H:%M:%S", &tm);
+    timesync_status_t st;
+    timesync_get_status(&st);
+    printf("utc=%s.%03ldZ synced=%d syncs=%lu source=%s server=%s", b, (long)(tv.tv_usec / 1000), st.synced,
+           (unsigned long)st.sync_count, timesync_source_name(st.source), st.server[0][0] ? st.server[0] : "-");
+    if (st.offset_valid) {
+        printf(" last_step_ms=%.1f", st.offset_us / 1000.0);
+    }
+    printf("\n");
+}
+
 static int cmd_show(int argc, char **argv)
 {
     if (argc < 2 || strcmp(argv[1], "status") == 0) {
@@ -360,8 +380,10 @@ static int cmd_show(int argc, char **argv)
         show_config();
     } else if (strcmp(argv[1], "tz") == 0) {
         show_tz();
+    } else if (strcmp(argv[1], "time") == 0) {
+        show_time();
     } else {
-        printf("usage: show status|config|tz\n");
+        printf("usage: show status|config|tz|time\n");
         return 1;
     }
     return 0;
@@ -1129,7 +1151,7 @@ esp_err_t console_cmds_start(void)
     ESP_ERROR_CHECK(esp_console_new_repl_uart(&uc, &rc, &repl));
 
     const esp_console_cmd_t cmds[] = {
-        {.command = "show", .help = "show status | show config", .func = cmd_show},
+        {.command = "show", .help = "show status | config | tz | time", .func = cmd_show},
         {.command = "set", .help = "set wifi|hostname|tz|ntp ... (no args: usage)", .func = cmd_set},
         {.command = "save", .help = "write settings to NVS", .func = cmd_save},
         {.command = "reboot", .help = "restart (saves BSEC state)", .func = cmd_reboot},
