@@ -5,7 +5,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "app_events.h"
 #include "appcfg.h"
+#include "esp_event.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -51,6 +53,7 @@ static carbon_status_t s_st;
 static int64_t s_last_tick_us, s_last_carbon_us;
 static int64_t s_retry_at;
 static bool s_first_window_done;   // the window from boot to the first boundary is not sent
+static int64_t s_flush_us;          // duration of the last flush() (diagnosis of event=late)
 
 void carbon_reschedule(void)
 {
@@ -388,11 +391,15 @@ static int64_t next_after(int iv, int64_t last)
     return b;
 }
 
-static void check_late(const char *what, int64_t boundary, int64_t now)
+// planned/waited: what the task wanted to wait and what it waited. waited > planned: the task
+// was not scheduled in time. waited = planned but late: the plan came late (own code blocked,
+// see flush_ms) or with an old clock.
+static void check_late(const char *what, int64_t boundary, int64_t now, int64_t planned, int64_t waited)
 {
     int64_t late = now - boundary - AFTER_US;
     if (late > 1000000) {
-        ESP_LOGW(TAG, "event=late boundary=%s late_ms=%lld", what, late / 1000);
+        ESP_LOGW(TAG, "event=late boundary=%s late_ms=%lld planned_ms=%lld waited_ms=%lld flush_ms=%lld", what,
+                 late / 1000, planned / 1000, waited / 1000, s_flush_us / 1000);
     }
 }
 
@@ -422,13 +429,14 @@ static void carbon_task(void *arg)
         if (notified) {
             continue;   // reschedule: settings changed
         }
+        int64_t planned = target - t0, waited = now - t0;
         if (now >= nt + AFTER_US) {
-            check_late("sensor", nt, now);
+            check_late("sensor", nt, now, planned, waited);
             s_last_tick_us = nt;
             publish_self();
         }
         if (now >= nc + AFTER_US) {
-            check_late("carbon", nc, now);
+            check_late("carbon", nc, now, planned, waited);
             s_last_carbon_us = nc;
             metrics_close_window(METRICS_WIN_CARBON);
             // The first window runs from boot (incl. the read cycle at boot) to the first
@@ -439,13 +447,24 @@ static void carbon_task(void *arg)
                 buffer_batch(nc, &c);
             }
         }
+        int64_t f0 = esp_timer_get_time();
         flush(&c);
+        s_flush_us = esp_timer_get_time() - f0;
     }
+}
+
+// The boundaries come from the wall clock. A time sync moves it (the first one after a boot
+// from "1970 + uptime" to UTC): plan again. Before this (VERIFIED 2026-11-27 10:58 in syslog):
+// the first boundary was planned with the clock before the first sync, late_ms=14316.
+static void on_time_synced(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    carbon_reschedule();
 }
 
 esp_err_t carbon_start(void)
 {
     s_lock = xSemaphoreCreateMutex();
+    esp_event_handler_register(APP_EVENT, APP_EVENT_TIME_SYNCED, on_time_synced, NULL);
     // first windows start now: the first Carbon batch covers boot up to the first boundary
     s_last_tick_us = s_last_carbon_us = esp_timer_get_time();
     return xTaskCreate(carbon_task, "carbon", 6144, NULL, 3, &s_task) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;

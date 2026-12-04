@@ -502,6 +502,21 @@ Design, facts and test results: `../../docs/plan.md`, section "KNX". In the hub:
   `components/nodes/test`.
 - `node window <10..100>`: scan window in % (RAM only) for the loss test.
 
+### Carbon `event=late` (2026-12-05)
+
+- Cause after a restart (VERIFIED: syslog 2026-11-27 10:57:14 start, 10:57:23 first time sync,
+  10:58:14 `late_ms=14316`): Carbon planned its first boundary with the clock before the
+  first time sync and did not plan again. Now Carbon plans again on each
+  `APP_EVENT_TIME_SYNCED` (as KNX and the sensors). Test 2026-12-05: no `late` in 150 s and in
+  100 s after a start.
+- Late messages of 1 s to 2 s during operation (syslog 2026-11-28/29): not explained. The NTP
+  offset at these times was 2 ms to 4 ms. `event=late` now also records `planned_ms`,
+  `waited_ms` and `flush_ms`.
+- 2026-12-05: BME690 (bus 1, 0x76) and BME280 (bus 2, 0x76) on separate buses. On the same bus
+  at the same address they answered together: chip ID 0x60, BME280 with 83 degrees C and
+  1100 hPa, no BME690. After the change (VERIFIED): BME690 1018.95 hPa, BME280 1018.73 hPa,
+  node BME280 1019.05 hPa.
+
 ### Next hub tasks
 
 - Roles between hubs, mDNS, receiver for nodes: see `../../docs/plan.md`. Step 4 starts when
