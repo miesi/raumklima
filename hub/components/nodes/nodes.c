@@ -19,11 +19,10 @@
 
 static const char *TAG = "nodes";
 
-// Scan 50 ms of each 100 ms (units of 0.625 ms). Wi-Fi and Bluetooth share the radio; the
-// node sends each measurement 3 times (protocol/README.md). ASSUMPTION: enough - the counter
-// gaps ("missed") measure it.
+// Scan interval 100 ms (units of 0.625 ms), window 100 %: test 2026-12-05 (10 min each, node
+// at -70 dBm): 50 % gave 17 % of the packets and lost 6 of 10 measurements, 100 % gave 83 % and
+// lost none. The Wi-Fi ping to the hub was the same (2.0 % / 1.9 % loss, 77 / 74 ms).
 #define SCAN_ITVL 160
-#define SCAN_WINDOW 80
 #define QUEUE_LEN 16
 #define SVC_MAX 64
 #define TASK_WAIT_US (10LL * 1000 * 1000)
@@ -55,6 +54,7 @@ static int s_n_unknown;
 static QueueHandle_t s_q;
 static nodes_status_t s_st;
 static int64_t s_start_us;
+static int s_window_pct = 100;   // scan window in % of SCAN_ITVL, console "node window"
 
 // ---------------------------------------------------------------- registry (NVS)
 
@@ -295,22 +295,46 @@ static void handle(const pkt_t *p)
     if (was != NODES_OK) {
         ESP_LOGI(TAG, "event=node_back name=%s", name);
     }
-    rk_obj_t o[12];
-    int k = rk_bthome_parse(objs, on, o, 12);
+    rk_obj_t o[20];
+    int k = rk_bthome_parse(objs, on, o, 20);
     if (k < 0) {
         ESP_LOGW(TAG, "event=parse_failed name=%s result=%d", name, k);
         return;
     }
-    char key_s[METRIC_KEY_LEN];
-    for (int j = 0; j < k; j++) {
-        if (o[j].valid && nodes_metric_key(name, &o[j], key_s, sizeof(key_s))) {
-            metrics_publish(key_s, (float)o[j].value);
+    static nodes_metric_t m[16];   // static: only this task uses it, keeps the stack small
+    int nm = nodes_metrics(name, o, k, m, 16);
+    if (nm < 0) {
+        ESP_LOGW(TAG, "event=layout_mismatch name=%s objects=%d", name, k);
+        return;
+    }
+    for (int j = 0; j < nm; j++) {
+        if (strlen(m[j].key) < METRIC_KEY_LEN) {
+            metrics_publish(m[j].key, m[j].value);
         }
     }
+    char key_s[METRIC_KEY_LEN];
     snprintf(key_s, sizeof(key_s), "%s.rssi_dbm", name);
     metrics_publish_state(key_s, p->rssi);
     snprintf(key_s, sizeof(key_s), "%s.counter", name);
     metrics_publish_state(key_s, (float)ctr);
+}
+
+void nodes_warnings(char *buf, size_t len)
+{
+    buf[0] = '\0';
+    int64_t now = esp_timer_get_time();
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    for (int i = 0; i < s_n; i++) {
+        const nodes_info_t *in = &s_nodes[i].info;
+        if (in->level == NODES_OK) {
+            continue;
+        }
+        long min = (long)((now - (in->seen ? in->last_us : s_start_us)) / 60000000);
+        size_t l = strlen(buf);
+        snprintf(buf + l, len - l, "%s%s: %s %ld min%s", l ? "; " : "", in->name, in->seen ? "no data" : "never seen",
+                 min, in->level == NODES_ALARM ? " (ALARM)" : "");
+    }
+    xSemaphoreGive(s_lock);
 }
 
 static void check_silence(void)
@@ -356,7 +380,8 @@ static void scan_start(void)
     if (ble_hs_id_infer_auto(0, &own) != 0) {
         own = BLE_OWN_ADDR_PUBLIC;
     }
-    struct ble_gap_ext_disc_params pr = {.itvl = SCAN_ITVL, .window = SCAN_WINDOW, .passive = 1};
+    uint16_t win = (uint16_t)(SCAN_ITVL * s_window_pct / 100);
+    struct ble_gap_ext_disc_params pr = {.itvl = SCAN_ITVL, .window = win, .passive = 1};
     // no duplicate filter: the node sends each measurement 3 times, the counter sorts it out
     int rc = ble_gap_ext_disc(own, 0, 0, 0, BLE_HCI_SCAN_FILT_NO_WL, 0, &pr, NULL, gap_event, NULL);
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -366,7 +391,7 @@ static void scan_start(void)
     if (rc != 0) {
         ESP_LOGE(TAG, "event=scan_failed rc=%d", rc);
     } else {
-        ESP_LOGI(TAG, "event=scan_started itvl_ms=%d window_ms=%d", SCAN_ITVL * 5 / 8, SCAN_WINDOW * 5 / 8);
+        ESP_LOGI(TAG, "event=scan_started itvl_ms=%d window_ms=%d", SCAN_ITVL * 5 / 8, win * 5 / 8);
     }
 }
 
@@ -420,6 +445,24 @@ static int gap_event(struct ble_gap_event *ev, void *arg)
     }
     xSemaphoreGive(s_lock);
     return 0;
+}
+
+esp_err_t nodes_set_window(int pct)
+{
+    if (pct < 10 || pct > 100) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    s_window_pct = pct;
+    if (ble_gap_disc_active()) {
+        ble_gap_disc_cancel();
+    }
+    scan_start();
+    return ESP_OK;
+}
+
+int nodes_window(void)
+{
+    return s_window_pct;
 }
 
 static void on_sync(void)

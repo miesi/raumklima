@@ -10,22 +10,50 @@ static int fails;
 int main(void)
 {
     char k[48];
-    rk_obj_t o = {.id = RK_OBJ_TEMPERATURE, .index = 0, .valid = true, .value = 21.0};
-    CHECK(nodes_metric_key("bad", &o, k, sizeof(k)) && strcmp(k, "bad.temperature_c") == 0, "%s", k);
-    o.index = 2;
-    CHECK(nodes_metric_key("bad", &o, k, sizeof(k)) && strcmp(k, "bad_ow2.temperature_c") == 0, "%s", k);
-    o = (rk_obj_t){.id = RK_OBJ_HUMIDITY};
-    CHECK(nodes_metric_key("bad", &o, k, sizeof(k)) && strcmp(k, "bad.humidity_pct") == 0, "%s", k);
-    o = (rk_obj_t){.id = RK_OBJ_BATTERY};
-    CHECK(nodes_metric_key("x", &o, k, sizeof(k)) && strcmp(k, "x.battery_pct") == 0, "%s", k);
-    o = (rk_obj_t){.id = RK_OBJ_VOLTAGE};
-    CHECK(nodes_metric_key("x", &o, k, sizeof(k)) && strcmp(k, "x.voltage_v") == 0, "%s", k);
-    o = (rk_obj_t){.id = RK_OBJ_MOISTURE};
-    CHECK(nodes_metric_key("x", &o, k, sizeof(k)) && strcmp(k, "x.moisture_pct") == 0, "%s", k);
-    o.index = 1;   // a second moisture sensor is not in protocol v0
-    CHECK(!nodes_metric_key("x", &o, k, sizeof(k)), "second moisture");
-    o = (rk_obj_t){.id = RK_OBJ_TEMPERATURE};
-    CHECK(!nodes_metric_key("x", &o, k, 10), "buffer too small");
+    nodes_metric_t m[16];
+    // layout SHT4x + BME280 + BME680 + 2 DS18B20 (0x27), the second DS18B20 without a value
+    rk_obj_t a[] = {
+        {RK_OBJ_TEMPERATURE, 0, true, 21.0}, {RK_OBJ_TEMPERATURE, 1, true, 21.5}, {RK_OBJ_TEMPERATURE, 2, true, 22.0},
+        {RK_OBJ_TEMPERATURE, 3, true, 5.0},  {RK_OBJ_TEMPERATURE, 4, false, 0},
+        {RK_OBJ_HUMIDITY, 0, true, 50.0},    {RK_OBJ_HUMIDITY, 1, true, 51.0},    {RK_OBJ_HUMIDITY, 2, true, 52.0},
+        {RK_OBJ_PRESSURE, 0, true, 1013.0},  {RK_OBJ_PRESSURE, 1, true, 1012.5},
+        {RK_OBJ_LAYOUT, 0, true, 0x27},
+    };
+    int n = nodes_metrics("balkon", a, 11, m, 16);
+    CHECK(n == 9, "count %d", n);
+    const char *want[] = {"balkon.temperature_c", "balkon_bme280.temperature_c", "balkon_bme680.temperature_c",
+                          "balkon_ow1.temperature_c", "balkon.humidity_pct", "balkon_bme280.humidity_pct",
+                          "balkon_bme680.humidity_pct", "balkon_bme280.pressure_hpa", "balkon_bme680.pressure_hpa"};
+    for (int i = 0; i < 9 && i < n; i++) {
+        CHECK(strcmp(m[i].key, want[i]) == 0, "%d: %s", i, m[i].key);
+    }
+    CHECK(n >= 9 && m[3].value == 5.0f && m[8].value == 1012.5f, "values");
+    // layout without SHT4x: BME280 only, 1 DS18B20 (0x12)
+    rk_obj_t b[] = {{RK_OBJ_TEMPERATURE, 0, true, 20.0}, {RK_OBJ_TEMPERATURE, 1, true, 4.0},
+                    {RK_OBJ_HUMIDITY, 0, true, 40.0},    {RK_OBJ_PRESSURE, 0, true, 990.0},
+                    {RK_OBJ_LAYOUT, 0, true, 0x12}};
+    n = nodes_metrics("x", b, 5, m, 16);
+    CHECK(n == 4 && strcmp(m[0].key, "x_bme280.temperature_c") == 0 && strcmp(m[1].key, "x_ow1.temperature_c") == 0 &&
+              strcmp(m[2].key, "x_bme280.humidity_pct") == 0 && strcmp(m[3].key, "x_bme280.pressure_hpa") == 0,
+          "layout 0x12: %d %s", n, n > 0 ? m[0].key : "");
+    // battery node: battery, voltage, moisture
+    rk_obj_t c[] = {{RK_OBJ_BATTERY, 0, true, 90}, {RK_OBJ_TEMPERATURE, 0, true, 3.0}, {RK_OBJ_HUMIDITY, 0, true, 80},
+                    {RK_OBJ_VOLTAGE, 0, true, 3.2}, {RK_OBJ_MOISTURE, 0, true, 33}, {RK_OBJ_LAYOUT, 0, true, 0xC1}};
+    n = nodes_metrics("aussen", c, 6, m, 16);
+    CHECK(n == 5 && strcmp(m[0].key, "aussen.battery_pct") == 0 && strcmp(m[3].key, "aussen.voltage_v") == 0 &&
+              strcmp(m[4].key, "aussen.moisture_pct") == 0, "battery node");
+    // objects that do not agree with the layout: refused
+    rk_obj_t d[] = {{RK_OBJ_TEMPERATURE, 0, true, 21.0}, {RK_OBJ_TEMPERATURE, 1, true, 21.5}, {RK_OBJ_LAYOUT, 0, true, 0x01}};
+    CHECK(nodes_metrics("x", d, 3, m, 16) == -1, "too many temperatures");
+    rk_obj_t e2[] = {{RK_OBJ_PRESSURE, 0, true, 1000.0}, {RK_OBJ_LAYOUT, 0, true, 0x01}};
+    CHECK(nodes_metrics("x", e2, 2, m, 16) == -1, "pressure without BME");
+    // no layout object (node firmware before 2026-12-05): SHT4x + the other temperatures are DS18B20
+    rk_obj_t f[] = {{RK_OBJ_TEMPERATURE, 0, true, 21.0}, {RK_OBJ_TEMPERATURE, 1, true, 20.0}, {RK_OBJ_HUMIDITY, 0, true, 50}};
+    n = nodes_metrics("x", f, 3, m, 16);
+    CHECK(n == 3 && strcmp(m[1].key, "x_ow1.temperature_c") == 0, "no layout: %d", n);
+    // buffer too small
+    CHECK(nodes_metrics("x", a, 11, m, 3) == -1, "max");
+    (void)k;
 
     // names: letters, digits, '_' and '-', 1 to 15 characters, no '.'
     CHECK(nodes_name_ok("bad") && nodes_name_ok("balkon_2") && nodes_name_ok("Kueche-1"), "good names");
@@ -33,10 +61,10 @@ int main(void)
               !nodes_name_ok("0123456789abcdef"), "bad names");
 
     // address text <-> bytes (most significant byte first, as printed)
-    uint8_t a[6];
-    CHECK(nodes_addr_parse("C4:3F:1A:00:02:FE", a) && a[0] == 0xC4 && a[5] == 0xFE, "addr parse");
-    CHECK(!nodes_addr_parse("C4:3F:1A:00:02", a) && !nodes_addr_parse("C4:3F:1A:00:02:FG", a), "bad addr");
-    nodes_addr_format(a, k, sizeof(k));
+    uint8_t ad[6];
+    CHECK(nodes_addr_parse("C4:3F:1A:00:02:FE", ad) && ad[0] == 0xC4 && ad[5] == 0xFE, "addr parse");
+    CHECK(!nodes_addr_parse("C4:3F:1A:00:02", ad) && !nodes_addr_parse("C4:3F:1A:00:02:FG", ad), "bad addr");
+    nodes_addr_format(ad, k, sizeof(k));
     CHECK(strcmp(k, "C4:3F:1A:00:02:FE") == 0, "%s", k);
 
     // key text

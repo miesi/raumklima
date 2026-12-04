@@ -971,6 +971,7 @@ static int node_usage(void)
            "node del <name>\n"
            "node list                             nodes, last packet, counter, losses\n"
            "node scan                             BTHome senders that are not registered\n"
+           "node window <10..100>                 TEST: scan window in %% of 100 ms (RAM only, default 100)\n"
            "node selftest                         AES-CCM (PSA) against the BTHome encryption example\n");
     return 1;
 }
@@ -1045,9 +1046,14 @@ static int cmd_node(int argc, char **argv)
         }
         nodes_status_t s;
         nodes_get_status(&s);
-        printf("scan %s (rc %d), BTHome packets %lu, queue full %lu\n", s.scanning ? "on" : "OFF", s.scan_rc,
+        printf("scan %s (rc %d, window %d %%), BTHome packets %lu, queue full %lu\n", s.scanning ? "on" : "OFF", s.scan_rc, nodes_window(),
                (unsigned long)s.adv_seen, (unsigned long)s.queue_full);
         return 0;
+    }
+    if (argc == 3 && strcmp(argv[1], "window") == 0) {
+        esp_err_t err = nodes_set_window(atoi(argv[2]));
+        printf("%s\n", err == ESP_OK ? "ok" : "error: 10..100");
+        return err == ESP_OK ? 0 : 1;
     }
     if (argc == 2 && strcmp(argv[1], "scan") == 0) {
         nodes_unknown_t u[NODES_UNKNOWN_MAX];

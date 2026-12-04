@@ -183,7 +183,9 @@ The hub receives the nRF54L15 nodes over Bluetooth LE (`../protocol/README.md`).
   node with `rk key <key>` on the node console. Each other hub: `node add` and `node key`.
 - `node list`: last packet, RSSI, counter, received / missed / repeated / old / MIC errors.
 - `node scan`: BTHome senders that are not registered. `node del <name>`. `node selftest`.
-- Metrics: `<name>.temperature_c`, `<name>.humidity_pct`, `<name>_ow1.temperature_c` ...
+- Metrics: `<name>.temperature_c`, `<name>.humidity_pct` (SHT4x), `<name>_bme280.*`,
+  `<name>_bme680.*`, `<name>_ow1.temperature_c` ...
+- Display: one page for each node; node warnings on the overview.
   No packet for 10 min: warning, 30 min: alarm (syslog `event=node_silent`).
 
 ## KNX

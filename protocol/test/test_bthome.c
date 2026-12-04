@@ -117,6 +117,20 @@ int main(void)
     CHECK(k == 3 && o[0].value == 97 && fabs(o[1].value - 3.074) < 1e-9 && fabs(o[2].value - 30.74) < 1e-9,
           "parse 2");
 
+    // pressure (bthome.io/format example 04138A01 = 1008.83 hPa) and the layout object
+    bl = 0;
+    bl += rk_bthome_put(b + bl, sizeof(b) - bl, RK_OBJ_PRESSURE, 1008.83, true);
+    bl += rk_bthome_put(b + bl, sizeof(b) - bl, RK_OBJ_PRESSURE, 0, false);
+    bl += rk_bthome_put(b + bl, sizeof(b) - bl, RK_OBJ_LAYOUT, 0x0023, true);
+    hex(b, bl, h);
+    CHECK(strcmp(h, "04138a0104fffffff02300") == 0, "put 3: %s", h);
+    k = rk_bthome_parse(b, bl, o, 8);
+    CHECK(k == 3 && o[0].id == RK_OBJ_PRESSURE && o[0].valid && fabs(o[0].value - 1008.83) < 1e-9, "pressure");
+    CHECK(o[1].index == 1 && !o[1].valid, "second pressure: no value");
+    CHECK(o[2].id == RK_OBJ_LAYOUT && o[2].valid && o[2].value == 0x23, "layout");
+    CHECK(rk_bthome_put(b, sizeof(b), RK_OBJ_PRESSURE, 167772.15, true) == 0, "pressure on the marker");
+    CHECK(rk_bthome_put(b, sizeof(b), RK_OBJ_LAYOUT, 70000, true) == 0, "layout range");
+
     // out of order and unknown object IDs are refused
     uint8_t bad1[] = {0x03, 0xbf, 0x13, 0x02, 0xca, 0x09};
     CHECK(rk_bthome_parse(bad1, sizeof(bad1), o, 8) == RK_E_FORMAT, "order");

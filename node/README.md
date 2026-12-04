@@ -27,13 +27,16 @@ plan is in `../docs/plan.md`.
 ## Operation
 
 - Each measurement interval (default 60 s, range 30 s to 3600 s), the node:
-  1. reads the SHT45 (high repeatability),
+  1. reads the air sensors (SHT45 high repeatability; BME280 and BME680 forced, x1),
   2. starts a temperature conversion on all DS18B20 (10 bit, 187.5 ms), then reads each one,
   3. makes the objects in the order of `../protocol/README.md`,
   4. increases the counter, encrypts, and sends 3 extended advertising packets with 50 ms to
      150 ms between them.
-- DS18B20: the node searches the bus at start and each 10 measurements. It keeps at most 3
-  sensors in the order of their ROM ID. A sensor that does not answer gives "no value".
+- DS18B20: the node searches the bus only at start. It keeps at most 3 sensors in the order
+  of their ROM ID. Their positions do not change while the node operates: a sensor that does
+  not answer gives "no value". A new sensor needs a restart of the node.
+- Air sensors: SHT4x, BME280 and BME680 in the devicetree. A sensor that is not ready at start
+  is not in the layout object (`../protocol/README.md`).
 - The counter and the key are in the Zephyr settings (flash). At start, the node adds 1000 to
   the saved counter. It saves the counter each 1000 measurements.
 - A node without a key does not send.
@@ -47,6 +50,12 @@ plan is in `../docs/plan.md`.
 - The 2 DS18B20 have ROM IDs that end in `19 01` and `20 01`. ASSUMPTION: not Maxim parts.
   They operate at 10 bit with a correct CRC.
 
+- 2026-12-05: the BME280 module at 0x76 (chip ID 0x60, VERIFIED with `i2c read_byte`) gives
+  71.9 degrees C, 17.6 % and 1196 hPa. Its raw values are plausible, but its calibration data
+  (dig_T1 16560, dig_T2 26624, dig_T3 2) give these values with the Bosch formula (calculated
+  by hand). Normal mode gives the same. ASSUMPTION: a defective or counterfeit module.
+- 2026-12-05: no device answers at 0x77 (`i2c scan`): the BME680 is not on the bus.
+
 ## Console (Zephyr shell)
 
 | Command | Function |
@@ -56,6 +65,7 @@ plan is in `../docs/plan.md`.
 | `rk interval <s>` | set the measurement interval |
 | `rk send` | measure and send now |
 | `rk selftest` | AES-CCM against the BTHome example |
+| `i2c scan i2c@c8000` | devices on the sensor bus (Zephyr I2C shell) |
 
 ## Test
 

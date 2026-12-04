@@ -73,8 +73,10 @@ static const objdef_t k_objs[] = {
     {RK_OBJ_BATTERY, 1, false, 1.0},
     {RK_OBJ_TEMPERATURE, 2, true, 0.01},
     {RK_OBJ_HUMIDITY, 2, false, 0.01},
+    {RK_OBJ_PRESSURE, 3, false, 0.01},
     {RK_OBJ_VOLTAGE, 2, false, 0.001},
     {RK_OBJ_MOISTURE, 2, false, 0.01},
+    {RK_OBJ_LAYOUT, 2, false, 1.0},
 };
 
 static const objdef_t *objdef(uint8_t id)
@@ -87,10 +89,13 @@ static const objdef_t *objdef(uint8_t id)
     return NULL;
 }
 
-// "no value": 0x7FFF for 2 byte objects (our rule), 0xFF for the battery
+// "no value" (our rule): 0xFF (1 byte), 0x7FFF (2 bytes), 0xFFFFFF (3 bytes). The layout has none.
 static uint32_t novalue(const objdef_t *d)
 {
-    return d->size == 1 ? 0xFF : 0x7FFF;
+    if (d->id == RK_OBJ_LAYOUT) {
+        return 0xFFFFFFFF;
+    }
+    return d->size == 1 ? 0xFF : (d->size == 2 ? 0x7FFF : 0xFFFFFF);
 }
 
 int rk_bthome_parse(const uint8_t *objs, size_t n, rk_obj_t *out, int max)
@@ -132,8 +137,9 @@ size_t rk_bthome_put(uint8_t *buf, size_t len, uint8_t id, double value, bool va
     uint32_t raw = novalue(d);
     if (valid) {
         double r = round(value / d->factor);
-        // 0x7FFF (0xFF) is the "no value" marker, thus the maximum is one less; NaN fails too
-        double lo = d->is_signed ? -32768 : 0, hi = d->size == 1 ? 0xFE : 0x7FFE;
+        // the "no value" marker is the top value, thus the maximum is one less; NaN fails too
+        double lo = d->is_signed ? -32768 : 0;
+        double hi = d->id == RK_OBJ_LAYOUT ? 0xFFFF : (double)novalue(d) - 1;
         if (!(r >= lo && r <= hi)) {
             return 0;
         }

@@ -36,6 +36,7 @@
 #include "freertos/task.h"
 #include "health.h"
 #include "knx.h"
+#include "nodes.h"
 #include "knx_proto.h"
 #include "lvgl.h"
 #include "metrics.h"
@@ -87,11 +88,17 @@ static bool knx_page(void)
     return false;
 }
 
-// Order: overview, network, time, sensors..., [KNX], system
+static int node_count(void)
+{
+    static nodes_info_t ni[NODES_MAX];
+    return nodes_list(ni, NODES_MAX);
+}
+
+// Order: overview, network, time, sensors..., nodes..., [KNX], system
 static int page_count(void)
 {
     sensor_info_t si[SENSORS_MAX];
-    return PAGE_FIXED_COUNT + sensors_list(si, SENSORS_MAX) + (knx_page() ? 1 : 0);
+    return PAGE_FIXED_COUNT + sensors_list(si, SENSORS_MAX) + node_count() + (knx_page() ? 1 : 0);
 }
 
 // --- LVGL objects ---
@@ -315,8 +322,13 @@ static void page_overview(int page, int count)
     set_text(s_uptime, b);
 
     // alert line: sensor limits, fresh-air hint, calibration progress
-    char w[160];
+    char w[160], nw[120];
     sensors_warnings(w, sizeof(w));
+    nodes_warnings(nw, sizeof(nw));
+    if (nw[0]) {
+        size_t l = strlen(w);
+        snprintf(w + l, sizeof(w) - l, "%s%s", l ? "; " : "", nw);
+    }
     if (w[0]) {
         char a[sizeof(w) + 4];
         snprintf(a, sizeof(a), "! %s", w);
@@ -515,6 +527,60 @@ static void page_sensor(int idx, char *c0, size_t l0, char *c1, size_t l1)
              s->err_count);
 }
 
+// metrics of a node: "<name>.x" and "<name>_<sensor>.x"
+static void add_node_metric(const metric_t *m, void *arg)
+{
+    metric_list_t *ml = arg;
+    size_t pl = strlen(ml->prefix);
+    if (strncmp(m->key, ml->prefix, pl) != 0 || (m->key[pl] != '.' && m->key[pl] != '_')) {
+        return;
+    }
+    const char *q = m->key + pl + 1;
+    // "_" only with the sensor suffixes of protocol/README.md: not a node "balkon_2" on "balkon"
+    if (m->key[pl] == '_' && strncmp(q, "bme280.", 7) && strncmp(q, "bme680.", 7) && strncmp(q, "ow", 2)) {
+        return;
+    }
+    if (strstr(q, "counter") || strstr(q, "rssi")) {
+        return;   // shown in the right column
+    }
+    int col = ml->n < 9 ? 0 : 1;
+    char *b = ml->buf[col];
+    snprintf(b + strlen(b), ml->len[col] - strlen(b), "%-22.22s %9.2f%s\n", q, m->value,
+             metrics_is_fresh(m) ? "" : " (old)");
+    ml->n++;
+}
+
+static void page_node(int idx, char *c0, size_t l0, char *c1, size_t l1)
+{
+    static nodes_info_t ni[NODES_MAX];
+    int n = nodes_list(ni, NODES_MAX);
+    if (idx >= n) {
+        set_text(s_title, "Node");
+        strlcpy(c0, "gone", l0);
+        return;
+    }
+    const nodes_info_t *in = &ni[idx];
+    char t[48], a[18];
+    nodes_addr_format(in->addr, a, sizeof(a));
+    snprintf(t, sizeof(t), "Node %s", in->name);
+    set_text(s_title, t);
+    metric_list_t ml = {.prefix = in->name, .buf = {c0, c1}, .len = {l0, l1}};
+    metrics_foreach(add_node_metric, &ml);
+    if (ml.n == 0) {
+        strlcpy(c0, "no values yet", l0);
+    }
+    const char *st = in->level == NODES_ALARM ? "ALARM: no data" : (in->level == NODES_WARN ? "warning: no data" : "ok");
+    char age[24] = "never";
+    if (in->seen) {
+        console_fmt_uptime(age, sizeof(age), esp_timer_get_time() - in->last_us, false);
+    }
+    snprintf(c1 + strlen(c1), l1 - strlen(c1),
+             "%sAddress  %s\nState    %s\nLast     %s ago\nRSSI     %d dBm\nCounter  %lu\n"
+             "Received %lu, lost %lu\nMIC err  %lu, old %lu\n",
+             c1[0] ? "\n" : "", a, st, age, in->rssi, (unsigned long)in->counter, (unsigned long)in->rx,
+             (unsigned long)in->missed, (unsigned long)in->mic_errors, (unsigned long)in->old);
+}
+
 static void page_system(char *c0, size_t l0, char *c1, size_t l1)
 {
     set_text(s_title, "System");
@@ -635,7 +701,13 @@ static void update_page(void)
     } else if (s_page == count - 2 && knx_page()) {
         page_knx(c0, sizeof(c0), c1, sizeof(c1));
     } else {
-        page_sensor(s_page - PAGE_TIME - 1, c0, sizeof(c0), c1, sizeof(c1));
+        sensor_info_t si[SENSORS_MAX];
+        int idx = s_page - PAGE_TIME - 1, ns = sensors_list(si, SENSORS_MAX);
+        if (idx < ns) {
+            page_sensor(idx, c0, sizeof(c0), c1, sizeof(c1));
+        } else {
+            page_node(idx - ns, c0, sizeof(c0), c1, sizeof(c1));
+        }
     }
     set_text(s_col[0], c0);
     set_text(s_col[1], c1);

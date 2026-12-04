@@ -494,8 +494,13 @@ Design, facts and test results: `../../docs/plan.md`, section "KNX". In the hub:
 - Test 2026-12-04 (VERIFIED): node `xiao1` (XIAO nRF54L15, SHT45, 2 DS18B20) at -76 dBm. The
   hub shows `xiao1.temperature_c`, `xiao1.humidity_pct`, `xiao1_ow1.temperature_c`,
   `xiao1_ow2.temperature_c`, RSSI and counter.
-- Open: the node page on the display; the silence warning on the display (now syslog and
-  `node list` only).
+- Display (2026-12-05): one page for each node after the sensor pages (values; address,
+  state, last packet, RSSI, counter, losses). The overview warning line shows node warnings
+  and alarms (`nodes_warnings()`).
+- Layout object (protocol, 2026-12-05): `nodes_metrics()` gives each value its sensor
+  (`<name>`, `<name>_bme280`, `<name>_bme680`, `<name>_ow1`...). Host test in
+  `components/nodes/test`.
+- `node window <10..100>`: scan window in % (RAM only) for the loss test.
 
 ### Next hub tasks
 

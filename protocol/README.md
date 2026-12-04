@@ -41,20 +41,30 @@ directory. Test vectors make sure that the two sides agree.
 
 ## Objects
 
-The node sends only the objects of the sensors that it has. The order is fixed:
+The node sends only the objects of the sensors that it has, in this order (numerical order
+of the object IDs, as BTHome requires):
 
-| Object | ID | Format | When |
+| Object | ID | Format | Positions |
 |---|---|---|---|
 | battery | 0x01 | uint8, % | node with a battery |
-| temperature | 0x02 | sint16, 0.01 degrees C | position 1: SHT4x. Positions 2 to 4: DS18B20 |
-| humidity | 0x03 | uint16, 0.01 % | SHT4x |
+| temperature | 0x02 | sint16, 0.01 degrees C | SHT4x, BME280, BME680, then the DS18B20 |
+| humidity | 0x03 | uint16, 0.01 % | SHT4x, BME280, BME680 |
+| pressure | 0x04 | uint24, 0.01 hPa | BME280, BME680 |
 | voltage | 0x0C | uint16, 0.001 V | node with a battery |
 | moisture | 0x14 | uint16, 0.01 % | Chirp |
+| layout | 0xF0 | uint16, bit mask | always, as the last object |
 
-- Temperature positions: position 1 is always the SHT4x. Positions 2 to 4 are the DS18B20 in
-  the order of their ROM ID, from low to high.
-- A sensor that has no value sends `0x7FFF` (temperature, humidity, moisture, voltage) or
-  `0xFF` (battery). Thus the positions do not move. This is our rule, not a BTHome rule.
+- The layout object tells the hub which sensors the node has. Thus the hub knows the sensor
+  of each position. Bits: 0 = SHT4x, 1 = BME280, 2 = BME680, 4 and 5 = number of DS18B20
+  (0 to 3), 6 = battery and voltage, 7 = Chirp. BTHome calls the object ID 0xF0 "device type
+  id". We use it for the layout. This is our rule, not a BTHome rule.
+- Only the sensors in the layout have positions. Example: layout `0x0023` (SHT4x, BME280, 2
+  DS18B20) gives 4 temperatures: SHT4x, BME280, DS18B20 1, DS18B20 2.
+- The DS18B20 are in the order of their ROM ID, from low to high.
+- A sensor that is in the layout but has no value sends the "no value" marker: `0x7FFF`
+  (2 bytes), `0xFFFFFF` (pressure), `0xFF` (battery). Thus the positions do not move.
+- The BME680 gas resistance is not sent in version 0: BTHome has no object for it, and the
+  node has no BSEC.
 - The water level (TMAG5273) comes with the indoor node. Its object ID is not decided.
 
 ## Counter and repetition
@@ -82,6 +92,8 @@ The node sends only the objects of the sensors that it has. The order is fixed:
 
 - Metrics (names as in `hub/CLAUDE.md`):
   - SHT4x: `<name>.temperature_c`, `<name>.humidity_pct`.
+  - BME280 and BME680: `<name>_bme280.temperature_c`, `.humidity_pct`, `.pressure_hpa`, the
+    same with `_bme680`.
   - DS18B20: `<name>_ow1.temperature_c` to `<name>_ow3.temperature_c`.
   - Others: `<name>.battery_pct`, `<name>.voltage_v`, `<name>.moisture_pct`.
   - States: `<name>.rssi_dbm`, `<name>.counter`.

@@ -22,12 +22,31 @@ LOG_MODULE_REGISTER(rk, LOG_LEVEL_INF);
 #define GAP_MIN_MS 50
 #define GAP_MAX_MS 150
 #define CTR_STEP 1000          // counter: +1000 at start, save each 1000 measurements
-#define SEARCH_EVERY 10        // 1-Wire search each 10 measurements
 #define IVL_MIN 30
 #define IVL_MAX 3600
 
-static const struct device *const sht = DEVICE_DT_GET(DT_NODELABEL(sht45));
 static const struct device *const w1 = DEVICE_DT_GET(DT_NODELABEL(w1_bus));
+
+// Air sensors in the order of protocol/README.md: SHT4x, BME280, BME680. A sensor that is in
+// the devicetree but not ready at start is not in the layout.
+typedef struct {
+    const char *name;
+    const struct device *dev;
+    uint16_t bit;           // RK_LAYOUT_*
+    bool has_press;
+    bool used;              // in the layout (ready at start)
+    bool ok;                // last reading valid
+    float t, rh, p_hpa;
+} air_t;
+
+#define AIR_DEV(label) COND_CODE_1(DT_NODE_EXISTS(DT_NODELABEL(label)), (DEVICE_DT_GET(DT_NODELABEL(label))), (NULL))
+
+static air_t air[] = {
+    {"sht45", AIR_DEV(sht45), RK_LAYOUT_SHT4X, false},
+    {"bme280", AIR_DEV(bme280), RK_LAYOUT_BME280, true},
+    {"bme680", AIR_DEV(bme680), RK_LAYOUT_BME680, true},
+};
+#define N_AIR ARRAY_SIZE(air)
 
 static struct {
     uint8_t key[RK_KEY_LEN];
@@ -42,8 +61,7 @@ static K_SEM_DEFINE(adv_sent, 0, 1);
 static struct bt_le_ext_adv *adv;
 static uint8_t own_addr[6];            // identity address, most significant byte first
 static ow_state_t ow;
-static bool sht_ok;
-static float sht_t, sht_rh;
+static int ow_used;                    // DS18B20 in the layout: found at start, at most OW_MAX
 static uint32_t measurements;
 
 // ------------------------------------------------------------------ settings ("rk/...")
@@ -73,39 +91,69 @@ static void save_counter(uint32_t v)
 
 // ------------------------------------------------------------------ measurement
 
-static void read_sht(void)
+static void read_air(air_t *a)
 {
-    struct sensor_value t, h;
-    sht_ok = device_is_ready(sht) && sensor_sample_fetch(sht) == 0 &&
-             sensor_channel_get(sht, SENSOR_CHAN_AMBIENT_TEMP, &t) == 0 &&
-             sensor_channel_get(sht, SENSOR_CHAN_HUMIDITY, &h) == 0;
-    if (sht_ok) {
-        sht_t = sensor_value_to_float(&t);
-        sht_rh = sensor_value_to_float(&h);
+    struct sensor_value t, h, p;
+    a->ok = a->used && sensor_sample_fetch(a->dev) == 0 &&
+            sensor_channel_get(a->dev, SENSOR_CHAN_AMBIENT_TEMP, &t) == 0 &&
+            sensor_channel_get(a->dev, SENSOR_CHAN_HUMIDITY, &h) == 0 &&
+            (!a->has_press || sensor_channel_get(a->dev, SENSOR_CHAN_PRESS, &p) == 0);
+    if (a->ok) {
+        a->t = sensor_value_to_float(&t);
+        a->rh = sensor_value_to_float(&h);
+        if (a->has_press) {
+            a->p_hpa = sensor_value_to_float(&p) * 10.0f;   // Zephyr: kPa
+        }
     }
 }
 
 static void measure(void)
 {
-    read_sht();
+    for (size_t i = 0; i < N_AIR; i++) {
+        read_air(&air[i]);
+    }
     if (device_is_ready(w1)) {
-        if (measurements % SEARCH_EVERY == 0) {
-            ow_search(w1, &ow);
-        }
-        ow_measure(w1, &ow);
+        ow_measure(w1, &ow);   // the sensors found at start: fixed positions
     }
     measurements++;
 }
 
-// objects in the order of protocol/README.md: temperature (SHT4x, then DS18B20), humidity
+static uint16_t layout(void)
+{
+    uint16_t l = (uint16_t)(ow_used << RK_LAYOUT_OW_SHIFT);
+    for (size_t i = 0; i < N_AIR; i++) {
+        if (air[i].used) {
+            l |= air[i].bit;
+        }
+    }
+    return l;
+}
+
+// objects in the order of protocol/README.md: temperatures (air sensors, then DS18B20),
+// humidity, pressure, layout. A position without a value gets the "no value" marker.
 static size_t make_objects(uint8_t *b, size_t len)
 {
     size_t n = 0;
-    n += rk_bthome_put(b + n, len - n, RK_OBJ_TEMPERATURE, sht_t, sht_ok);
-    for (int i = 0; i < ow.n; i++) {
-        n += rk_bthome_put(b + n, len - n, RK_OBJ_TEMPERATURE, ow.temp_c[i], ow.valid[i]);
+    for (size_t i = 0; i < N_AIR; i++) {
+        if (air[i].used) {
+            n += rk_bthome_put(b + n, len - n, RK_OBJ_TEMPERATURE, air[i].t, air[i].ok);
+        }
     }
-    n += rk_bthome_put(b + n, len - n, RK_OBJ_HUMIDITY, sht_rh, sht_ok);
+    for (int i = 0; i < ow_used; i++) {
+        bool v = i < ow.n && ow.valid[i];
+        n += rk_bthome_put(b + n, len - n, RK_OBJ_TEMPERATURE, v ? ow.temp_c[i] : 0, v);
+    }
+    for (size_t i = 0; i < N_AIR; i++) {
+        if (air[i].used) {
+            n += rk_bthome_put(b + n, len - n, RK_OBJ_HUMIDITY, air[i].rh, air[i].ok);
+        }
+    }
+    for (size_t i = 0; i < N_AIR; i++) {
+        if (air[i].used && air[i].has_press) {
+            n += rk_bthome_put(b + n, len - n, RK_OBJ_PRESSURE, air[i].p_hpa, air[i].ok);
+        }
+    }
+    n += rk_bthome_put(b + n, len - n, RK_OBJ_LAYOUT, layout(), true);
     return n;
 }
 
@@ -144,7 +192,7 @@ static void send_measurement(void)
         LOG_WRN("event=no_key hint=\"rk key <32 hex characters> from 'node add' on the hub\"");
         return;
     }
-    uint8_t objs[32], svc[64];
+    uint8_t objs[48], svc[72];
     size_t on = make_objects(objs, sizeof(objs));
     cfg.counter++;
     if (cfg.counter >= cfg.saved_counter + CTR_STEP) {
@@ -235,12 +283,20 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
     shell_print(sh, "key       %s", cfg.have_key ? "set" : "NOT SET - the node does not send");
     shell_print(sh, "counter   %u (saved %u)", cfg.counter, cfg.saved_counter);
     shell_print(sh, "interval  %u s, measurements since start %u", cfg.interval_s, measurements);
-    if (sht_ok) {
-        shell_print(sh, "sht45     %.2f C  %.2f %%", (double)sht_t, (double)sht_rh);
-    } else {
-        shell_print(sh, "sht45     no value");
+    shell_print(sh, "layout    0x%04x", layout());
+    for (size_t i = 0; i < N_AIR; i++) {
+        if (!air[i].used) {
+            shell_print(sh, "%-9s not used (not ready at start)", air[i].name);
+        } else if (!air[i].ok) {
+            shell_print(sh, "%-9s no value", air[i].name);
+        } else if (air[i].has_press) {
+            shell_print(sh, "%-9s %.2f C  %.2f %%  %.2f hPa", air[i].name, (double)air[i].t, (double)air[i].rh,
+                        (double)air[i].p_hpa);
+        } else {
+            shell_print(sh, "%-9s %.2f C  %.2f %%", air[i].name, (double)air[i].t, (double)air[i].rh);
+        }
     }
-    shell_print(sh, "ds18b20   %d used, %d on the bus", ow.n, ow.found_total);
+    shell_print(sh, "ds18b20   %d in the layout, %d on the bus", ow_used, ow.found_total);
     for (int i = 0; i < ow.n; i++) {
         if (ow.valid[i]) {
             shell_print(sh, "  ow%d %016llx  %.2f C", i + 1, ow.rom[i], (double)ow.temp_c[i]);
@@ -289,7 +345,15 @@ int main(void)
     }
     LOG_INF("event=start selftest=%d key=%s counter=%u interval_s=%u", rk_selftest(rk_ccm_psa),
             cfg.have_key ? "set" : "missing", cfg.counter, cfg.interval_s);
-    LOG_INF("event=devices sht45=%d ds2484=%d", device_is_ready(sht), device_is_ready(w1));
+    for (size_t i = 0; i < N_AIR; i++) {
+        air[i].used = air[i].dev && device_is_ready(air[i].dev);
+    }
+    if (device_is_ready(w1)) {
+        ow_search(w1, &ow);   // the layout gets the DS18B20 that are there at start
+        ow_used = ow.n;
+    }
+    LOG_INF("event=devices sht45=%d bme280=%d bme680=%d ds2484=%d ds18b20=%d layout=0x%04x", air[0].used,
+            air[1].used, air[2].used, device_is_ready(w1), ow_used, layout());
     radio_init();
     LOG_INF("event=address addr=%02X:%02X:%02X:%02X:%02X:%02X", own_addr[0], own_addr[1], own_addr[2], own_addr[3],
             own_addr[4], own_addr[5]);

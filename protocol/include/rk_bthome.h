@@ -21,8 +21,19 @@ extern "C" {
 #define RK_OBJ_BATTERY 0x01       // uint8, %
 #define RK_OBJ_TEMPERATURE 0x02   // sint16, 0.01 degrees C
 #define RK_OBJ_HUMIDITY 0x03      // uint16, 0.01 %
+#define RK_OBJ_PRESSURE 0x04      // uint24, 0.01 hPa
 #define RK_OBJ_VOLTAGE 0x0C       // uint16, 0.001 V
 #define RK_OBJ_MOISTURE 0x14      // uint16, 0.01 %
+#define RK_OBJ_LAYOUT 0xF0        // uint16, our sensor bit mask (BTHome: device type id)
+
+// layout bits (README.md, "Objects")
+#define RK_LAYOUT_SHT4X 0x0001
+#define RK_LAYOUT_BME280 0x0002
+#define RK_LAYOUT_BME680 0x0004
+#define RK_LAYOUT_OW_SHIFT 4      // bits 4-5: number of DS18B20
+#define RK_LAYOUT_OW_MASK 0x0030
+#define RK_LAYOUT_BATTERY 0x0040
+#define RK_LAYOUT_CHIRP 0x0080
 
 #define RK_E_SHORT -1    // data too short or object cut
 #define RK_E_FORMAT -2   // not encrypted BTHome v2, wrong UUID, unknown object, wrong order

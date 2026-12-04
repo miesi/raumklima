@@ -230,9 +230,10 @@ Each step has a result that Thomas can see.
    SHT45, a DS2484 and 2 DS18B20, no battery, no display. 2026-12-04 (VERIFIED): node `xiao1`
    (XIAO nRF54L15) to the hub works, values on the hub, a wrong key gives a MIC error. Loss
    in 10 minutes at 1 m to 2 m, -72 dBm: the hub received 11 of approximately 30 packets
-   (approximately 37 %), and 1 of 8 measurements was lost. Next: a scan window of 100 %, then
-   more repetitions or a different gap (ASSUMPTION: Wi-Fi coexistence and the 50 % scan
-   window cause the loss).
+   (approximately 37 %), and 1 of 8 measurements was lost. 2026-12-05, 10 minutes each
+   (VERIFIED): scan window 50 %: 5 of 30 packets, 6 of 10 measurements lost. 100 %: 25 of 30
+   packets, no measurement lost. Wi-Fi ping to the hub the same (1.9 % / 2.0 % loss, 74 / 77
+   ms). The hub scans 100 % now.
 6. Pairing, names, registry, `config dump` and `config restore`.
 7. Time sync and Sharp memory display.
 8. Indoor node complete: DS2484, Chirp, TMAG5273, LiPo, fuel gauge.

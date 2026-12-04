@@ -18,9 +18,16 @@ extern "C" {
 
 typedef enum { NODES_OK, NODES_WARN, NODES_ALARM } nodes_level_t;
 
-// Metric key of an object (protocol/README.md, "On the hub"). False if the object has no key
-// in version 0 or buf is too small.
-bool nodes_metric_key(const char *name, const rk_obj_t *o, char *buf, size_t len);
+typedef struct {
+    char key[48];
+    float value;
+} nodes_metric_t;
+
+// Metrics of one packet (protocol/README.md, "Objects" and "On the hub"): the layout object
+// tells the sensor of each position. Only valid values give a metric. Returns the number of
+// metrics, or -1 if the objects do not agree with the layout (or max is too small).
+// Without a layout object: SHT4x, and the other temperatures are DS18B20 (first node firmware).
+int nodes_metrics(const char *name, const rk_obj_t *o, int n, nodes_metric_t *out, int max);
 
 bool nodes_name_ok(const char *name);
 bool nodes_addr_parse(const char *s, uint8_t addr[6]);   // "C4:3F:1A:00:02:FE"

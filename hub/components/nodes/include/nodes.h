@@ -4,6 +4,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 #include "nodes_logic.h"
@@ -55,6 +56,13 @@ typedef struct {
     int scan_rc;              // last ble_gap_ext_disc() result
 } nodes_status_t;
 void nodes_get_status(nodes_status_t *out);
+
+// Node warnings for the display ("balkon: no data 12 min"), "" if none. Separator "; ".
+void nodes_warnings(char *buf, size_t len);
+
+// Scan window in % of the 100 ms scan interval (10..100), RAM only. Default 100.
+esp_err_t nodes_set_window(int pct);
+int nodes_window(void);
 
 #ifdef __cplusplus
 }

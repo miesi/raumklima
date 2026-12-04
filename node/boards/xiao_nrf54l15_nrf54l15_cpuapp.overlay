@@ -1,4 +1,4 @@
-/* Node 1: SHT45 and DS2484 on D4 (SDA, P1.10) and D5 (SCL, P1.11), i2c22 of the board. */
+/* Node 1 (balkon): SHT45, BME280, BME680 and DS2484 on D4 (SDA, P1.10) and D5 (SCL, P1.11), i2c22 of the board. */
 &i2c22 {
 	status = "okay";
 	clock-frequency = <I2C_BITRATE_STANDARD>;   /* 100 kHz: later cables of up to 3 m */
@@ -7,6 +7,16 @@
 		compatible = "sensirion,sht4x";
 		reg = <0x44>;
 		repeatability = <2>;   /* high, 8.2 ms */
+	};
+
+	bme280: bme280@76 {
+		compatible = "bosch,bme280";
+		reg = <0x76>;
+	};
+
+	bme680: bme680@77 {
+		compatible = "bosch,bme680";
+		reg = <0x77>;
 	};
 
 	w1_bus: ds2484@18 {
