@@ -225,7 +225,9 @@ Each step has a result that Thomas can see.
    address. If two hubs have the same address, all hubs show a warning: a hub ignores the
    telegrams with its own address as source.
 5. Protocol v0 and a node on the nRF54L15 DK with an SHT4x only. The hub receives the values
-   and shows them. Range test.
+   and shows them. Range test. Started 2026-12-04: `protocol/README.md` (draft), shared C code
+   with a host test and a device test on the hub (`node selftest`). The first node has an
+   SHT45, a DS2484 and 2 DS18B20, no battery, no display.
 6. Pairing, names, registry, `config dump` and `config restore`.
 7. Time sync and Sharp memory display.
 8. Indoor node complete: DS2484, Chirp, TMAG5273, LiPo, fuel gauge.

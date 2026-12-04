@@ -1,0 +1,144 @@
+// Host test for rk_bthome.c. Vector 1 is the example of bthome.io/encryption (read
+// 2026-12-04). AES-CCM on the host: OpenSSL (test/ccm_openssl.c). Run: protocol/test.sh
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "rk_bthome.h"
+
+int rk_ccm_openssl(int encrypt, const uint8_t key[16], const uint8_t nonce[13], const uint8_t *in, size_t len,
+                   uint8_t *out, uint8_t mic[4]);
+
+static int fails;
+
+#define CHECK(cond, ...)                                                                                       \
+    do {                                                                                                       \
+        if (!(cond)) {                                                                                         \
+            printf("FAIL %s:%d: ", __FILE__, __LINE__);                                                        \
+            printf(__VA_ARGS__);                                                                               \
+            printf("\n");                                                                                      \
+            fails++;                                                                                           \
+        }                                                                                                      \
+    } while (0)
+
+static size_t unhex(const char *h, uint8_t *out)
+{
+    size_t n = 0;
+    while (h[0] && h[1]) {
+        unsigned v;
+        sscanf(h, "%2x", &v);
+        out[n++] = (uint8_t)v;
+        h += 2;
+    }
+    return n;
+}
+
+static void hex(const uint8_t *b, size_t n, char *out)
+{
+    for (size_t i = 0; i < n; i++) {
+        sprintf(out + 2 * i, "%02x", b[i]);
+    }
+    out[2 * n] = '\0';
+}
+
+int main(void)
+{
+    uint8_t key[16], addr[6], objs[32], svc[64], back[32];
+    unhex("231d39c1d7cc1ab1aee224cd096db932", key);
+    unhex("5448e68f80a5", addr);
+    size_t n = unhex("02ca0903bf13", objs);
+
+    // vector 1: encrypt
+    size_t sl = rk_bthome_encrypt(key, addr, 1122867, objs, n, svc, sizeof(svc), rk_ccm_openssl);
+    char h[140];
+    hex(svc, sl, h);
+    CHECK(strcmp(h, "d2fc41e445f3c9962b332211006c7c4519") == 0, "encrypt: %s", h);
+
+    // vector 1: decrypt
+    size_t bn = sizeof(back);
+    uint32_t ctr = 0;
+    int r = rk_bthome_decrypt(key, addr, svc, sl, back, &bn, &ctr, rk_ccm_openssl);
+    CHECK(r == 0 && bn == n && memcmp(back, objs, n) == 0 && ctr == 1122867, "decrypt: r=%d n=%zu ctr=%u", r, bn,
+          (unsigned)ctr);
+
+    // a changed bit: MIC error, no output
+    svc[4] ^= 0x01;
+    bn = sizeof(back);
+    CHECK(rk_bthome_decrypt(key, addr, svc, sl, back, &bn, &ctr, rk_ccm_openssl) == RK_E_MIC, "tampered data");
+    svc[4] ^= 0x01;
+    // a different address: MIC error
+    addr[5] ^= 0x01;
+    bn = sizeof(back);
+    CHECK(rk_bthome_decrypt(key, addr, svc, sl, back, &bn, &ctr, rk_ccm_openssl) == RK_E_MIC, "other address");
+    addr[5] ^= 0x01;
+    // not encrypted, wrong UUID, too short
+    uint8_t plain[] = {0xd2, 0xfc, 0x40, 0x02, 0xca, 0x09};
+    bn = sizeof(back);
+    CHECK(rk_bthome_decrypt(key, addr, plain, sizeof(plain), back, &bn, &ctr, rk_ccm_openssl) == RK_E_FORMAT,
+          "unencrypted packet must be refused");
+    uint8_t other[sizeof(svc)];
+    memcpy(other, svc, sl);
+    other[0] = 0x1a;
+    CHECK(rk_bthome_decrypt(key, addr, other, sl, back, &bn, &ctr, rk_ccm_openssl) == RK_E_FORMAT, "wrong UUID");
+    CHECK(rk_bthome_decrypt(key, addr, svc, 11, back, &bn, &ctr, rk_ccm_openssl) == RK_E_SHORT, "too short");
+
+    // parse vector 1 objects
+    rk_obj_t o[8];
+    int k = rk_bthome_parse(objs, n, o, 8);
+    CHECK(k == 2, "parse count %d", k);
+    CHECK(o[0].id == RK_OBJ_TEMPERATURE && o[0].index == 0 && o[0].valid && fabs(o[0].value - 25.06) < 1e-9,
+          "temperature %f", o[0].value);
+    CHECK(o[1].id == RK_OBJ_HUMIDITY && o[1].valid && fabs(o[1].value - 50.55) < 1e-9, "humidity %f", o[1].value);
+
+    // node 1 layout: SHT4x temperature, 2 DS18B20 (the second has no value), humidity
+    uint8_t b[32];
+    size_t bl = 0;
+    bl += rk_bthome_put(b + bl, sizeof(b) - bl, RK_OBJ_TEMPERATURE, 21.37, true);
+    bl += rk_bthome_put(b + bl, sizeof(b) - bl, RK_OBJ_TEMPERATURE, -5.5, true);
+    bl += rk_bthome_put(b + bl, sizeof(b) - bl, RK_OBJ_TEMPERATURE, 0, false);
+    bl += rk_bthome_put(b + bl, sizeof(b) - bl, RK_OBJ_HUMIDITY, 48.2, true);
+    hex(b, bl, h);
+    CHECK(strcmp(h, "02590802dafd02ff7f03d412") == 0, "put: %s", h);
+    k = rk_bthome_parse(b, bl, o, 8);
+    CHECK(k == 4, "parse count %d", k);
+    CHECK(o[1].index == 1 && o[1].valid && fabs(o[1].value + 5.5) < 1e-9, "ds18b20 1: %f", o[1].value);
+    CHECK(o[2].index == 2 && !o[2].valid, "ds18b20 2 must be invalid");
+    CHECK(o[3].id == RK_OBJ_HUMIDITY && o[3].index == 0 && fabs(o[3].value - 48.2) < 1e-9, "humidity %f",
+          o[3].value);
+
+    // battery, voltage, moisture; battery 0xff = no value
+    bl = 0;
+    bl += rk_bthome_put(b + bl, sizeof(b) - bl, RK_OBJ_BATTERY, 97, true);
+    bl += rk_bthome_put(b + bl, sizeof(b) - bl, RK_OBJ_VOLTAGE, 3.074, true);
+    bl += rk_bthome_put(b + bl, sizeof(b) - bl, RK_OBJ_MOISTURE, 30.74, true);
+    hex(b, bl, h);
+    CHECK(strcmp(h, "01610c020c14020c") == 0, "put 2: %s", h);   // values of bthome.io/format
+    k = rk_bthome_parse(b, bl, o, 8);
+    CHECK(k == 3 && o[0].value == 97 && fabs(o[1].value - 3.074) < 1e-9 && fabs(o[2].value - 30.74) < 1e-9,
+          "parse 2");
+
+    // out of order and unknown object IDs are refused
+    uint8_t bad1[] = {0x03, 0xbf, 0x13, 0x02, 0xca, 0x09};
+    CHECK(rk_bthome_parse(bad1, sizeof(bad1), o, 8) == RK_E_FORMAT, "order");
+    uint8_t bad2[] = {0x02, 0xca, 0x09, 0x99, 0x00};
+    CHECK(rk_bthome_parse(bad2, sizeof(bad2), o, 8) == RK_E_FORMAT, "unknown object");
+    uint8_t bad3[] = {0x02, 0xca};
+    CHECK(rk_bthome_parse(bad3, sizeof(bad3), o, 8) == RK_E_SHORT, "cut object");
+    // a value out of range is not encoded
+    CHECK(rk_bthome_put(b, sizeof(b), RK_OBJ_TEMPERATURE, 400.0, true) == 0, "range");
+    CHECK(rk_bthome_put(b, 2, RK_OBJ_TEMPERATURE, 20.0, true) == 0, "buffer");
+    CHECK(rk_bthome_put(b, sizeof(b), RK_OBJ_HUMIDITY, 327.67, true) == 0, "humidity on the marker");
+    CHECK(rk_bthome_put(b, sizeof(b), RK_OBJ_BATTERY, 255, true) == 0, "battery on the marker");
+
+    // replay rule
+    rk_replay_t rp = {0};
+    CHECK(rk_replay_accept(&rp, 10) == true, "first counter");
+    CHECK(rk_replay_accept(&rp, 10) == false, "repetition");
+    CHECK(rk_replay_accept(&rp, 9) == false, "older");
+    CHECK(rk_replay_accept(&rp, 11) == true, "newer");
+
+    CHECK(rk_selftest(rk_ccm_openssl) == 0, "selftest with OpenSSL");
+
+    printf("%s (%d failures)\n", fails ? "FAILED" : "all tests passed", fails);
+    return fails ? 1 : 0;
+}

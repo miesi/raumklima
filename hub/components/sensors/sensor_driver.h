@@ -88,6 +88,7 @@ extern const sensor_driver_t sensor_drv_bh1750;
 extern const sensor_driver_t sensor_drv_bme68x;   // bme68x_bsec.c
 extern const sensor_driver_t sensor_drv_ds2484;
 extern const sensor_driver_t sensor_drv_bme69x;
+extern const sensor_driver_t sensor_drv_bme280;
 extern const sensor_driver_t sensor_drv_sht4x;
 extern const sensor_driver_t sensor_drv_scd4x;
 

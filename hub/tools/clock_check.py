@@ -13,11 +13,21 @@ Run with the ESP-IDF python env (needs pyserial):
 """
 import argparse
 import datetime
+import glob
 import re
 import statistics
+import sys
 import time
 
 import serial
+
+
+def find_port():
+    """The one CH340 port (/dev/cu.usbserial-*). Its number changes with the USB socket."""
+    ports = sorted(glob.glob("/dev/cu.usbserial-*"))
+    if len(ports) != 1:
+        sys.exit("give -p: found %d serial ports %s" % (len(ports), ports))
+    return ports[0]
 
 UTC = re.compile(rb"utc=(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3})Z")
 
@@ -44,11 +54,12 @@ def read_until(s, pattern, timeout, log):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("-p", "--port", default="/dev/cu.usbserial-10")
+    ap.add_argument("-p", "--port", help="default: the one /dev/cu.usbserial-*")
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--after", type=float, default=3.0, help="seconds after the first sync")
     ap.add_argument("--samples", type=int, default=3)
     a = ap.parse_args()
+    a.port = a.port or find_port()
 
     s = serial.Serial()
     s.port, s.baudrate, s.timeout = a.port, 115200, 0.005

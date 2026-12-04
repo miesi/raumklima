@@ -1,0 +1,103 @@
+# Radio protocol v0 (node to hub)
+
+Status: accepted by Thomas 2026-12-04 (draft for the open points below). Version 0 has the uplink only: a node sends
+its sensor values, the hubs receive them. The downlink (time, name, configuration) comes in
+version 1. The system plan is in `../docs/plan.md`.
+
+## Why
+
+The nodes and the hubs must have one exact description of the radio data. The node firmware
+(nRF54L15, Zephyr) and the hub firmware (ESP32-S3, ESP-IDF) use the same C code from this
+directory. Test vectors make sure that the two sides agree.
+
+## Facts
+
+- BTHome v2 (VERIFIED: bthome.io/format and bthome.io/encryption, read 2026-12-04):
+  - Service data with the 16 bit UUID 0xFCD2, little endian in the packet (`D2 FC`).
+  - Device information byte: bit 0 = encryption, bit 2 = trigger based, bits 5-7 = version
+    (`010` = version 2).
+  - Objects in the numerical order of their object ID. More objects of one type are
+    permitted. Their order must stay the same in each packet.
+  - Encryption: AES-CCM, 16 byte key, 4 byte MIC. Nonce = MAC address (6 bytes) + UUID
+    (`D2 FC`) + device information byte + counter (4 bytes, little endian). Service data =
+    UUID + device information + ciphertext + counter + MIC.
+  - The receiver must make sure that the counter increases. Encryption alone does not stop a
+    replay.
+- A legacy advertising packet has 31 bytes of data. With BTHome encryption, 18 bytes are
+  available for the objects (31 - 4 for the service data header - 1 device information -
+  4 counter - 4 MIC). An outdoor node with battery, voltage, SHT4x, 3 x DS18B20 and moisture
+  needs 23 bytes. Thus version 0 uses extended advertising. The LE Coded PHY also needs
+  extended advertising.
+
+## Packet
+
+- Extended advertising, non-connectable, non-scannable. PHY: LE 1M in version 0. The LE
+  Coded PHY comes after the range test.
+- One AD structure: service data, UUID 0xFCD2, BTHome v2, encrypted (device information byte
+  `0x41`).
+- The node address is its BLE random static address. The nonce has the address in the order
+  that people read it: `54:48:E6:8F:80:A5` gives `54 48 E6 8F 80 A5`. A BLE stack keeps the
+  address in the opposite byte order.
+
+## Objects
+
+The node sends only the objects of the sensors that it has. The order is fixed:
+
+| Object | ID | Format | When |
+|---|---|---|---|
+| battery | 0x01 | uint8, % | node with a battery |
+| temperature | 0x02 | sint16, 0.01 degrees C | position 1: SHT4x. Positions 2 to 4: DS18B20 |
+| humidity | 0x03 | uint16, 0.01 % | SHT4x |
+| voltage | 0x0C | uint16, 0.001 V | node with a battery |
+| moisture | 0x14 | uint16, 0.01 % | Chirp |
+
+- Temperature positions: position 1 is always the SHT4x. Positions 2 to 4 are the DS18B20 in
+  the order of their ROM ID, from low to high.
+- A sensor that has no value sends `0x7FFF` (temperature, humidity, moisture, voltage) or
+  `0xFF` (battery). Thus the positions do not move. This is our rule, not a BTHome rule.
+- The water level (TMAG5273) comes with the indoor node. Its object ID is not decided.
+
+## Counter and repetition
+
+- The counter is 32 bits. It increases by 1 for each measurement, not for each packet.
+- The node sends each measurement 3 times, with 50 ms to 150 ms between two packets (random).
+  The 3 packets have the same counter. Reason: on the ESP32-S3, Wi-Fi and Bluetooth use the
+  same radio, thus the hub does not receive all the time (ASSUMPTION: measure the loss).
+- The node keeps the counter in flash. At each start, it adds 1000 to the last value that it
+  saved, and saves at least each 1000 measurements. Thus the counter does not go back after a
+  reset.
+- The hub accepts a packet only if its counter is more than the last counter of this node.
+  It ignores the 2 repetitions. After a hub restart, the hub accepts the first counter that
+  it receives.
+
+## Keys and registration (version 0)
+
+- Each node has a 16 byte key. `node add <address> <name>` on the hub makes a random key and
+  shows it. The operator writes it to the node on the node console (`key set <32 hex
+  characters>`). Step 6 of the plan replaces this with a pairing procedure.
+- Each hub that must receive the node needs the key. In version 0, the operator adds the
+  node on each hub. Step 6 adds the copy from the primary hub.
+
+## On the hub
+
+- Metrics (names as in `hub/CLAUDE.md`):
+  - SHT4x: `<name>.temperature_c`, `<name>.humidity_pct`.
+  - DS18B20: `<name>_ow1.temperature_c` to `<name>_ow3.temperature_c`.
+  - Others: `<name>.battery_pct`, `<name>.voltage_v`, `<name>.moisture_pct`.
+  - States: `<name>.rssi_dbm`, `<name>.counter`.
+- No packet for 10 minutes: warning. No packet for 30 minutes: alarm (Thomas, 2026-11-30).
+- A packet from an address that is not registered: the hub records the address once in
+  syslog and shows it in `node scan`.
+
+## Test vectors
+
+- `test/vectors.md` and the host test `test/test_bthome.c`.
+- Vector 1 is the example of bthome.io/encryption: key `231d39c1d7cc1ab1aee224cd096db932`,
+  address `54:48:E6:8F:80:A5`, counter 1122867, objects `02CA09 03BF13`, service data
+  `d2fc41e445f3c9962b332211006c7c4519`.
+
+## Open points
+
+1. Water level object ID.
+2. Time and configuration (version 1). Proposal: a node with a display sends connectable
+   advertising packets. The primary hub connects, writes the time, and disconnects.

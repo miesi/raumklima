@@ -1,0 +1,79 @@
+// Radio protocol v0: BTHome v2 service data, encrypted (see ../README.md). Plain C11, no
+// platform headers: the node (Zephyr), the hub (ESP-IDF) and the host test use this file.
+// AES-CCM comes from the caller (rk_ccm_fn): PSA Crypto on the devices, OpenSSL in the test.
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define RK_BTHOME_UUID 0xFCD2
+#define RK_BTHOME_DEVINFO_ENC 0x41   // encrypted, not trigger based, version 2
+#define RK_KEY_LEN 16
+#define RK_NONCE_LEN 13
+#define RK_MIC_LEN 4
+
+// object IDs (bthome.io/format) that version 0 uses
+#define RK_OBJ_BATTERY 0x01       // uint8, %
+#define RK_OBJ_TEMPERATURE 0x02   // sint16, 0.01 degrees C
+#define RK_OBJ_HUMIDITY 0x03      // uint16, 0.01 %
+#define RK_OBJ_VOLTAGE 0x0C       // uint16, 0.001 V
+#define RK_OBJ_MOISTURE 0x14      // uint16, 0.01 %
+
+#define RK_E_SHORT -1    // data too short or object cut
+#define RK_E_FORMAT -2   // not encrypted BTHome v2, wrong UUID, unknown object, wrong order
+#define RK_E_MIC -3      // AES-CCM check failed (other key, other address, changed data)
+#define RK_E_SPACE -4    // output buffer too small
+
+// encrypt != 0: in = plaintext, writes out and mic. encrypt == 0: in = ciphertext, checks mic,
+// writes out. Returns 0 if successful (decrypt: only if the MIC is correct). out has room for
+// len bytes only: the function must not write more.
+typedef int (*rk_ccm_fn)(int encrypt, const uint8_t key[RK_KEY_LEN], const uint8_t nonce[RK_NONCE_LEN],
+                         const uint8_t *in, size_t len, uint8_t *out, uint8_t mic[RK_MIC_LEN]);
+
+// addr: the BLE address in the order that people read it (most significant byte first).
+// svc: the service data from the UUID on (D2 FC 41 ...). Returns its length, 0 on an error.
+size_t rk_bthome_encrypt(const uint8_t key[RK_KEY_LEN], const uint8_t addr[6], uint32_t counter,
+                         const uint8_t *objs, size_t n, uint8_t *svc, size_t svc_len, rk_ccm_fn ccm);
+
+// *n: in = size of objs, out = number of object bytes. Returns 0 or RK_E_*.
+int rk_bthome_decrypt(const uint8_t key[RK_KEY_LEN], const uint8_t addr[6], const uint8_t *svc, size_t len,
+                      uint8_t *objs, size_t *n, uint32_t *counter, rk_ccm_fn ccm);
+
+typedef struct {
+    uint8_t id;      // RK_OBJ_*
+    uint8_t index;   // 0 for the first object of this ID, 1 for the second ...
+    bool valid;      // false: the node had no value (0x7FFF, battery 0xFF)
+    double value;    // in the unit of the object (degrees C, %, V)
+} rk_obj_t;
+
+// Returns the number of objects (at most max), or RK_E_*. Object IDs must be in numerical
+// order and known to version 0.
+int rk_bthome_parse(const uint8_t *objs, size_t n, rk_obj_t *out, int max);
+
+// Appends one object. valid == false writes the "no value" marker. Returns the bytes written,
+// 0 if the buffer is too small, the object ID is unknown or the value is out of range.
+size_t rk_bthome_put(uint8_t *buf, size_t len, uint8_t id, double value, bool valid);
+
+// Replay protection on the receiver: accepts a counter only if it is more than the last one
+// that it accepted. The first counter after a start is accepted.
+typedef struct {
+    bool have;
+    uint32_t last;
+} rk_replay_t;
+bool rk_replay_accept(rk_replay_t *r, uint32_t counter);
+
+// Platform AES-CCM: rk_ccm_psa.c (devices; call psa_crypto_init() first).
+int rk_ccm_psa(int encrypt, const uint8_t key[RK_KEY_LEN], const uint8_t nonce[RK_NONCE_LEN], const uint8_t *in,
+               size_t len, uint8_t *out, uint8_t mic[RK_MIC_LEN]);
+
+// Runs vector 1 of bthome.io/encryption through ccm: 0 = good, 1 encrypt, 2 decrypt, 3 MIC check.
+int rk_selftest(rk_ccm_fn ccm);
+
+#ifdef __cplusplus
+}
+#endif

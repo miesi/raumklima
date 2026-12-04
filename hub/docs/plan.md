@@ -458,6 +458,26 @@ Design, facts and test results: `../../docs/plan.md`, section "KNX". In the hub:
   (no KNX router there): read, reply, boundary writes, listen values. Results:
   `../../docs/plan.md`, section "KNX". This hub has the address 1.2.30.
 
+### BME280 (2026-12-04)
+
+- Driver `components/sensors/drivers/bme280.c` with the Bosch BME280 SensorAPI (BSD-3,
+  `components/bosch_bme280`, downloaded at build time and checked with SHA256). Settings of
+  the datasheet for weather monitoring: forced mode, oversampling x1, filter off (VERIFIED:
+  BST-BME280-DS002 rev 1.23, table 7). Chip ID 0x60; a BMP280 (0x58) gives a warning.
+- Test 2026-12-04 (VERIFIED, `show status`): BME280 at 0x77 as `bme280_b`, BME690 at 0x76:
+  23.26 / 23.62 degrees C, 43.80 / 45.27 %, 1019.57 / 1019.50 hPa.
+
+### Radio protocol v0 on the hub (2026-12-04)
+
+- `components/rkproto` compiles `../../protocol` (shared with the node). AES-CCM through the
+  PSA API of mbedTLS 4.1.1.
+- Found: with a wrong MIC, `psa_aead_decrypt` clears the whole output buffer that it gets
+  (VERIFIED: `tf-psa-crypto/core/psa_crypto.c`, `memset(plaintext, 0, plaintext_size)`). The
+  first version gave 64 bytes as the size of a 16 byte buffer. The console task crashed
+  (double exception, core dump without a backtrace). Now PSA writes into its own buffer.
+- `node selftest`: the vector of bthome.io/encryption through PSA. Result 2026-12-04: ok,
+  approximately 2 KB stack.
+
 ### Next hub tasks
 
 - Roles between hubs, mDNS, receiver for nodes: see `../../docs/plan.md`. Step 4 starts when

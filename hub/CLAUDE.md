@@ -14,7 +14,9 @@ Board facts with sources: `docs/hardware-crowpanel-579.md`. System plan (nodes, 
 - ESP-IDF lives in `../../esp-idf` (v6.1.1), next to the repository. `export.sh` is NOT
   sourced in a fresh shell. Run every idf.py command as one line from `hub/`:
   `. ../../esp-idf/export.sh >/dev/null && idf.py build`
-- Target `esp32s3`. Serial port of the CrowPanel: `/dev/cu.usbserial-10` (CH340C, UART0).
+- Target `esp32s3`. Serial port of the CrowPanel: `/dev/cu.usbserial-*` (CH340C, UART0). The
+  number changes with the USB socket (2026-12-04: `-3110`). `serial_run.py` and
+  `clock_check.py` find the port if there is only one; `idf.py` needs `-p`.
 - Build: `tools/build.sh` (sources export.sh, prints only diagnostics, full log in
   `build/last-build.log`).
 - `idf.py monitor` is interactive and never returns - do not run it from an agent. Use
@@ -93,7 +95,7 @@ Board facts with sources: `docs/hardware-crowpanel-579.md`. System plan (nodes, 
 
 ## Third-party code
 
-- In use: Bosch BME68x SensorAPI (BSD-3), Sensirion drivers (BSD-3), LVGL (MIT), vendored or
+- In use: Bosch BME68x, BME690 and BME280 SensorAPI (BSD-3), Sensirion drivers (BSD-3), LVGL (MIT), vendored or
   via the IDF component manager, license file kept.
 - `third_party/bsec3/` holds Thomas's BSEC3 download: never commit, never copy code from its
   examples (Bosch license); headers and the library are used from there at build time.

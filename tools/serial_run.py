@@ -10,15 +10,24 @@ console commands. Run with the ESP-IDF python env (needs pyserial).
 port can reset the CH340 board, so a test with several steps runs in one session.
 """
 import argparse
+import glob
 import sys
 import time
 
 import serial
 
 
+def find_port():
+    """The one CH340 port (/dev/cu.usbserial-*). Its number changes with the USB socket."""
+    ports = sorted(glob.glob("/dev/cu.usbserial-*"))
+    if len(ports) != 1:
+        sys.exit("give -p: found %d serial ports %s" % (len(ports), ports))
+    return ports[0]
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("-p", "--port", default="/dev/cu.usbserial-10")
+    ap.add_argument("-p", "--port", help="default: the one /dev/cu.usbserial-*")
     ap.add_argument("-b", "--baud", type=int, default=115200)
     ap.add_argument("-t", "--time", type=float, default=10.0, help="seconds to read after the last command")
     ap.add_argument("--reset", action="store_true", help="pulse EN via RTS before reading")
@@ -26,6 +35,7 @@ def main():
     ap.add_argument("--cmd-delay", type=float, default=1.5, help="seconds before each command")
     ap.add_argument("--repeat", type=int, default=1, help="send the command list this many times")
     a = ap.parse_args()
+    a.port = a.port or find_port()
 
     # DTR drives IO0 through the auto-reset transistor: keep it inactive, or the chip boots
     # into the ROM download mode.

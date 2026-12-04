@@ -24,6 +24,7 @@ static const char *TAG = "sensors";
 static const sensor_driver_t *const k_drivers[] = {
     &sensor_drv_bme68x,
     &sensor_drv_bme69x,
+    &sensor_drv_bme280,
     &sensor_drv_sht4x,
     &sensor_drv_scd4x,
     &sensor_drv_bh1750,

@@ -18,6 +18,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "health.h"
 #include "i2cbus.h"
@@ -28,6 +29,8 @@
 #include "netlog.h"
 #include "netmgr.h"
 #include "onewire.h"
+#include "psa/crypto.h"
+#include "rk_bthome.h"
 #include "sensors.h"
 #include "timesync.h"
 
@@ -950,6 +953,19 @@ static int cmd_crash(int argc, char **argv)
     return 0;
 }
 
+// Radio protocol v0 (../protocol). Only the self test at this time; the node registry follows.
+static int cmd_node(int argc, char **argv)
+{
+    if (argc == 2 && strcmp(argv[1], "selftest") == 0) {
+        psa_status_t st = psa_crypto_init();   // may be called more than once
+        int r = st == PSA_SUCCESS ? rk_selftest(rk_ccm_psa) : -1;   // about 2 KB stack (measured)
+        printf("node selftest: %s (result %d, psa_crypto_init %d)\n", r == 0 ? "ok" : "FAILED", r, (int)st);
+        return r == 0 ? 0 : 1;
+    }
+    printf("node selftest      AES-CCM (PSA) against the BTHome encryption example\n");
+    return 1;
+}
+
 static int knx_usage(void)
 {
     printf("knx                                   status\n"
@@ -1152,6 +1168,7 @@ esp_err_t console_cmds_start(void)
 
     const esp_console_cmd_t cmds[] = {
         {.command = "show", .help = "show status | config | tz | time", .func = cmd_show},
+        {.command = "node", .help = "node selftest", .func = cmd_node},
         {.command = "set", .help = "set wifi|hostname|tz|ntp ... (no args: usage)", .func = cmd_set},
         {.command = "save", .help = "write settings to NVS", .func = cmd_save},
         {.command = "reboot", .help = "restart (saves BSEC state)", .func = cmd_reboot},
