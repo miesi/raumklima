@@ -9,12 +9,26 @@
 		repeatability = <2>;   /* high, 8.2 ms */
 	};
 
-	bme280: bme280@76 {
+	/* BME280 and BME680 can be at 0x76 or 0x77 (board default, solder jumper). Each driver
+	 * checks the chip ID (BME280 0x60, BME680 0x61), thus only the matching entries become
+	 * ready. The node uses the first ready one of each type (src/main.c).
+	 */
+	bme280_76: bme280@76 {
 		compatible = "bosch,bme280";
 		reg = <0x76>;
 	};
 
-	bme680: bme680@77 {
+	bme280_77: bme280@77 {
+		compatible = "bosch,bme280";
+		reg = <0x77>;
+	};
+
+	bme680_76: bme680@76 {
+		compatible = "bosch,bme680";
+		reg = <0x76>;
+	};
+
+	bme680_77: bme680@77 {
 		compatible = "bosch,bme680";
 		reg = <0x77>;
 	};

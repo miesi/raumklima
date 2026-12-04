@@ -31,7 +31,8 @@ static const struct device *const w1 = DEVICE_DT_GET(DT_NODELABEL(w1_bus));
 // the devicetree but not ready at start is not in the layout.
 typedef struct {
     const char *name;
-    const struct device *dev;
+    const struct device *dev;   // set at start: the first ready of cand[]
+    const struct device *cand[2];
     uint16_t bit;           // RK_LAYOUT_*
     bool has_press;
     bool used;              // in the layout (ready at start)
@@ -42,9 +43,9 @@ typedef struct {
 #define AIR_DEV(label) COND_CODE_1(DT_NODE_EXISTS(DT_NODELABEL(label)), (DEVICE_DT_GET(DT_NODELABEL(label))), (NULL))
 
 static air_t air[] = {
-    {"sht45", AIR_DEV(sht45), RK_LAYOUT_SHT4X, false},
-    {"bme280", AIR_DEV(bme280), RK_LAYOUT_BME280, true},
-    {"bme680", AIR_DEV(bme680), RK_LAYOUT_BME680, true},
+    {"sht45", NULL, {AIR_DEV(sht45), NULL}, RK_LAYOUT_SHT4X, false},
+    {"bme280", NULL, {AIR_DEV(bme280_76), AIR_DEV(bme280_77)}, RK_LAYOUT_BME280, true},
+    {"bme680", NULL, {AIR_DEV(bme680_76), AIR_DEV(bme680_77)}, RK_LAYOUT_BME680, true},
 };
 #define N_AIR ARRAY_SIZE(air)
 
@@ -290,8 +291,8 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
         } else if (!air[i].ok) {
             shell_print(sh, "%-9s no value", air[i].name);
         } else if (air[i].has_press) {
-            shell_print(sh, "%-9s %.2f C  %.2f %%  %.2f hPa", air[i].name, (double)air[i].t, (double)air[i].rh,
-                        (double)air[i].p_hpa);
+            shell_print(sh, "%-9s %.2f C  %.2f %%  %.2f hPa  (%s)", air[i].name, (double)air[i].t, (double)air[i].rh,
+                        (double)air[i].p_hpa, air[i].dev->name);
         } else {
             shell_print(sh, "%-9s %.2f C  %.2f %%", air[i].name, (double)air[i].t, (double)air[i].rh);
         }
@@ -346,7 +347,12 @@ int main(void)
     LOG_INF("event=start selftest=%d key=%s counter=%u interval_s=%u", rk_selftest(rk_ccm_psa),
             cfg.have_key ? "set" : "missing", cfg.counter, cfg.interval_s);
     for (size_t i = 0; i < N_AIR; i++) {
-        air[i].used = air[i].dev && device_is_ready(air[i].dev);
+        for (int c = 0; c < 2 && !air[i].dev; c++) {
+            if (air[i].cand[c] && device_is_ready(air[i].cand[c])) {
+                air[i].dev = air[i].cand[c];
+            }
+        }
+        air[i].used = air[i].dev != NULL;
     }
     if (device_is_ready(w1)) {
         ow_search(w1, &ow);   // the layout gets the DS18B20 that are there at start

@@ -54,7 +54,11 @@ plan is in `../docs/plan.md`.
   71.9 degrees C, 17.6 % and 1196 hPa. Its raw values are plausible, but its calibration data
   (dig_T1 16560, dig_T2 26624, dig_T3 2) give these values with the Bosch formula (calculated
   by hand). Normal mode gives the same. ASSUMPTION: a defective or counterfeit module.
-- 2026-12-05: no device answers at 0x77 (`i2c scan`): the BME680 is not on the bus.
+- 2026-12-05: the Pimoroni BME680 answers at 0x76 (chip ID 0x61, variant 0x00, VERIFIED). The
+  devicetree has BME280 and BME680 at 0x76 and at 0x77. Each driver checks the chip ID; the
+  node uses the first ready one of each type. Test: 23.82 / 24.28 degrees C, 46.5 %,
+  1020.8 hPa, on the hub as `balkon_bme680.*`. ASSUMPTION: the gas heater (Zephyr: always on)
+  makes the BME680 temperature increase.
 
 ## Console (Zephyr shell)
 
