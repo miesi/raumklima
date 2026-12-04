@@ -28,7 +28,7 @@ LOG_MODULE_REGISTER(rk, LOG_LEVEL_INF);
 static const struct device *const w1 = DEVICE_DT_GET(DT_NODELABEL(w1_bus));
 
 // Air sensors in the order of protocol/README.md: SHT4x, BME280, BME680. A sensor that is in
-// the devicetree but not ready at start is not in the layout.
+// the devicetree but not ready at start (or fails its first measurement) is not in the layout.
 typedef struct {
     const char *name;
     const struct device *dev;   // set at start: the first ready of cand[]
@@ -348,7 +348,9 @@ int main(void)
             cfg.have_key ? "set" : "missing", cfg.counter, cfg.interval_s);
     for (size_t i = 0; i < N_AIR; i++) {
         for (int c = 0; c < 2 && !air[i].dev; c++) {
-            if (air[i].cand[c] && device_is_ready(air[i].cand[c])) {
+            // ready AND a first measurement: device_is_ready() alone is not enough - the Zephyr
+            // BME680 driver was "ready" at 0x76 with a BME280 there (2026-12-05)
+            if (air[i].cand[c] && device_is_ready(air[i].cand[c]) && sensor_sample_fetch(air[i].cand[c]) == 0) {
                 air[i].dev = air[i].cand[c];
             }
         }

@@ -50,10 +50,14 @@ plan is in `../docs/plan.md`.
 - The 2 DS18B20 have ROM IDs that end in `19 01` and `20 01`. ASSUMPTION: not Maxim parts.
   They operate at 10 bit with a correct CRC.
 
-- 2026-12-05: the BME280 module at 0x76 (chip ID 0x60, VERIFIED with `i2c read_byte`) gives
-  71.9 degrees C, 17.6 % and 1196 hPa. Its raw values are plausible, but its calibration data
-  (dig_T1 16560, dig_T2 26624, dig_T3 2) give these values with the Bosch formula (calculated
-  by hand). Normal mode gives the same. ASSUMPTION: a defective or counterfeit module.
+- 2026-12-05: with a BME280 and a BME680 both at 0x76, the BME280 gave 71.9 degrees C, 17.6 % and
+  1196 hPa. Alone at 0x76 the same BME280 gives 23.4 degrees C, 43.5 % and 1018.7 hPa (hub BME690:
+  1019.0 hPa). ASSUMPTION: the two chips answered at the same time; the bus gives the AND of the
+  two answers (0x60 AND 0x61 = 0x60 as chip ID, mixed calibration data). Two sensors of this
+  type need different addresses.
+- The Zephyr BME680 driver was "ready" at 0x76 with a BME280 there (its chip ID check runs in
+  the power management start). Thus the node uses a sensor only if a first measurement at start
+  is successful.
 - 2026-12-05: the Pimoroni BME680 answers at 0x76 (chip ID 0x61, variant 0x00, VERIFIED). The
   devicetree has BME280 and BME680 at 0x76 and at 0x77. Each driver checks the chip ID; the
   node uses the first ready one of each type. Test: 23.82 / 24.28 degrees C, 46.5 %,
