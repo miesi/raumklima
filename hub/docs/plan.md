@@ -478,6 +478,25 @@ Design, facts and test results: `../../docs/plan.md`, section "KNX". In the hub:
 - `node selftest`: the vector of bthome.io/encryption through PSA. Result 2026-12-04: ok,
   approximately 2 KB stack.
 
+### Sensor nodes (2026-12-04)
+
+- `components/nodes`: NimBLE extended scanning (passive, observer only, 50 ms of each 100 ms),
+  node registry in NVS (namespace `nodes`), queue to a task that decrypts (PSA), checks the
+  counter and publishes the metrics. Silence: warning after 10 min, alarm after 30 min
+  (syslog `event=node_silent`). Plain C parts with a host test
+  (`components/nodes/nodes_logic.c`).
+- Console: `node add|key|del|list|scan|selftest`.
+- NimBLE shows extended advertising reports only with `CONFIG_BT_NIMBLE_EXT_ADV=y`
+  (VERIFIED: `ble_gap.h`, `#if MYNEWT_VAL(BLE_EXT_ADV)`).
+- Memory (VERIFIED, `show status`): internal heap free 117 KB without Bluetooth, 13.5 KB with
+  NimBLE in internal memory, 50 KB with `CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y` and
+  `CONFIG_BT_CTRL_BLE_MAX_ACT=2`.
+- Test 2026-12-04 (VERIFIED): node `xiao1` (XIAO nRF54L15, SHT45, 2 DS18B20) at -76 dBm. The
+  hub shows `xiao1.temperature_c`, `xiao1.humidity_pct`, `xiao1_ow1.temperature_c`,
+  `xiao1_ow2.temperature_c`, RSSI and counter.
+- Open: the node page on the display; the silence warning on the display (now syslog and
+  `node list` only).
+
 ### Next hub tasks
 
 - Roles between hubs, mDNS, receiver for nodes: see `../../docs/plan.md`. Step 4 starts when

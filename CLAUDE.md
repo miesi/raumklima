@@ -1,14 +1,14 @@
 # CLAUDE.md - raumklima
 
 Guidance for Claude Code in this repository. Each part has its own CLAUDE.md with the rules
-for its code: `hub/CLAUDE.md` (ESP-IDF). `node/` comes next.
+for its code: `hub/CLAUDE.md` (ESP-IDF), `node/CLAUDE.md` (nRF Connect SDK).
 
 ## Repository
 
 | Path | Content |
 |---|---|
 | `hub/` | ESP-IDF firmware for the ESP32-S3 hub (CrowPanel 5.79 e-paper) |
-| `node/` | (planned) nRF Connect SDK firmware for the nRF54L15 sensor nodes |
+| `node/` | nRF Connect SDK firmware for the nRF54L15 sensor nodes (XIAO nRF54L15) |
 | `protocol/` | radio protocol between node and hub: `README.md` (spec), shared C code, host test `protocol/test.sh` |
 | `docs/plan.md` | system plan: nodes, radio, more than one hub, KNX |
 | `hub/docs/plan.md` | hub plan and test results |

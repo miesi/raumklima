@@ -13,6 +13,7 @@
 #include "health.h"
 #include "i2cbus.h"
 #include "knx.h"
+#include "nodes.h"
 #include "metrics.h"
 #include "netlog.h"
 #include "netmgr.h"
@@ -46,6 +47,7 @@ void app_main(void)
     carbon_start();                     // Carbon sender and self monitoring
     coredumpd_start();                  // HTTP port 80, only while a core dump is in flash
     knx_start();                        // KNXnet/IP routing: listen; send on the primary hub
+    nodes_start();                      // sensor nodes over Bluetooth LE (protocol v0)
 
     if (epd_init() != ESP_OK) {
         ESP_LOGE(TAG, "event=epd_init_failed display=none");

@@ -175,6 +175,17 @@ Buffers are RAM only (PSRAM, lost on reboot - no flash wear): Carbon 2 MB, about
 the defaults; syslog 512 lines. Syslog over UDP cannot buffer: a send to a host that is down
 does not fail, the line is gone. Use TCP if lines must survive a receiver outage.
 
+## Sensor nodes
+
+The hub receives the nRF54L15 nodes over Bluetooth LE (`../protocol/README.md`).
+
+- `node add <AA:BB:CC:DD:EE:FF> <name>`: registers a node and prints a new key. Give it to the
+  node with `rk key <key>` on the node console. Each other hub: `node add` and `node key`.
+- `node list`: last packet, RSSI, counter, received / missed / repeated / old / MIC errors.
+- `node scan`: BTHome senders that are not registered. `node del <name>`. `node selftest`.
+- Metrics: `<name>.temperature_c`, `<name>.humidity_pct`, `<name>_ow1.temperature_c` ...
+  No packet for 10 min: warning, 30 min: alarm (syslog `event=node_silent`).
+
 ## KNX
 
 The hub talks KNXnet/IP routing (multicast 224.0.23.12, UDP 3671) with DPT 9 values.

@@ -28,6 +28,7 @@
 #include "metrics.h"
 #include "netlog.h"
 #include "netmgr.h"
+#include "nodes.h"
 #include "onewire.h"
 #include "psa/crypto.h"
 #include "rk_bthome.h"
@@ -953,7 +954,27 @@ static int cmd_crash(int argc, char **argv)
     return 0;
 }
 
-// Radio protocol v0 (../protocol). Only the self test at this time; the node registry follows.
+// Sensor nodes: radio protocol v0 (../protocol/README.md), registry in components/nodes.
+static void fmt_age(int64_t us_ago, char *buf, size_t len);
+
+static void hex16(const uint8_t *k, char *out)
+{
+    for (int i = 0; i < RK_KEY_LEN; i++) {
+        sprintf(out + 2 * i, "%02x", k[i]);
+    }
+}
+
+static int node_usage(void)
+{
+    printf("node add <AA:BB:CC:DD:EE:FF> <name>   register a node; prints a new key for 'rk key' on the node\n"
+           "node key <name> <32 hex characters>   set the key of a node (the same key on each hub)\n"
+           "node del <name>\n"
+           "node list                             nodes, last packet, counter, losses\n"
+           "node scan                             BTHome senders that are not registered\n"
+           "node selftest                         AES-CCM (PSA) against the BTHome encryption example\n");
+    return 1;
+}
+
 static int cmd_node(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "selftest") == 0) {
@@ -962,8 +983,86 @@ static int cmd_node(int argc, char **argv)
         printf("node selftest: %s (result %d, psa_crypto_init %d)\n", r == 0 ? "ok" : "FAILED", r, (int)st);
         return r == 0 ? 0 : 1;
     }
-    printf("node selftest      AES-CCM (PSA) against the BTHome encryption example\n");
-    return 1;
+    if (argc == 4 && strcmp(argv[1], "add") == 0) {
+        uint8_t addr[6], key[RK_KEY_LEN];
+        if (!nodes_addr_parse(argv[2], addr)) {
+            printf("error: address AA:BB:CC:DD:EE:FF (as 'node scan' shows it)\n");
+            return 1;
+        }
+        if (!nodes_name_ok(argv[3])) {
+            printf("error: name 1..%d characters: letters, digits, '_', '-'\n", NODES_NAME_LEN - 1);
+            return 1;
+        }
+        esp_err_t err = nodes_add(addr, argv[3], key);
+        if (err != ESP_OK) {
+            printf("error: %s\n", err == ESP_ERR_NO_MEM ? "registry full" : esp_err_to_name(err));
+            return 1;
+        }
+        char hk[2 * RK_KEY_LEN + 1];
+        hex16(key, hk);
+        memset(key, 0, sizeof(key));
+        printf("saved. On the node console: rk key %s\n", hk);
+        printf("Other hubs: node add %s %s, then node key %s %s\n", argv[2], argv[3], argv[3], hk);
+        return 0;
+    }
+    if (argc == 4 && strcmp(argv[1], "key") == 0) {
+        uint8_t key[RK_KEY_LEN];
+        if (!nodes_key_parse(argv[3], key)) {
+            printf("error: 32 hex characters\n");
+            return 1;
+        }
+        esp_err_t err = nodes_set_key(argv[2], key);
+        memset(key, 0, sizeof(key));
+        printf("%s\n", err == ESP_OK ? "saved" : "not found");
+        return err == ESP_OK ? 0 : 1;
+    }
+    if (argc == 3 && strcmp(argv[1], "del") == 0) {
+        esp_err_t err = nodes_del(argv[2]);
+        printf("%s\n", err == ESP_OK ? "deleted" : "not found");
+        return err == ESP_OK ? 0 : 1;
+    }
+    if (argc == 2 && strcmp(argv[1], "list") == 0) {
+        static nodes_info_t l[NODES_MAX];
+        int n = nodes_list(l, NODES_MAX);
+        int64_t now = esp_timer_get_time();
+        printf("%-15s %-17s %-6s %-14s %-10s %s\n", "name", "address", "state", "last packet", "counter",
+               "rx / missed / repeats / old / mic errors");
+        for (int i = 0; i < n; i++) {
+            char a[18], age[24] = "never";
+            nodes_addr_format(l[i].addr, a, sizeof(a));
+            if (l[i].seen) {
+                char ag[16];
+                fmt_age(now - l[i].last_us, ag, sizeof(ag));
+                snprintf(age, sizeof(age), "%s %ddBm", ag, l[i].rssi);
+            }
+            const char *st = l[i].level == NODES_ALARM ? "ALARM" : (l[i].level == NODES_WARN ? "warn" : "ok");
+            printf("%-15s %-17s %-6s %-14s %-10lu %lu / %lu / %lu / %lu / %lu\n", l[i].name, a, st, age,
+                   (unsigned long)l[i].counter, (unsigned long)l[i].rx, (unsigned long)l[i].missed,
+                   (unsigned long)l[i].repeats, (unsigned long)l[i].old, (unsigned long)l[i].mic_errors);
+        }
+        if (!n) {
+            printf("(none)\n");
+        }
+        nodes_status_t s;
+        nodes_get_status(&s);
+        printf("scan %s (rc %d), BTHome packets %lu, queue full %lu\n", s.scanning ? "on" : "OFF", s.scan_rc,
+               (unsigned long)s.adv_seen, (unsigned long)s.queue_full);
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "scan") == 0) {
+        nodes_unknown_t u[NODES_UNKNOWN_MAX];
+        int n = nodes_unknown(u, NODES_UNKNOWN_MAX);
+        int64_t now = esp_timer_get_time();
+        for (int i = 0; i < n; i++) {
+            char a[18], ag[16];
+            nodes_addr_format(u[i].addr, a, sizeof(a));
+            fmt_age(now - u[i].last_us, ag, sizeof(ag));
+            printf("%s  rssi %d dBm  %lu packets, last %s\n", a, u[i].rssi, (unsigned long)u[i].packets, ag);
+        }
+        printf("%d BTHome sender(s) not registered\n", n);
+        return 0;
+    }
+    return node_usage();
 }
 
 static int knx_usage(void)
@@ -1168,7 +1267,7 @@ esp_err_t console_cmds_start(void)
 
     const esp_console_cmd_t cmds[] = {
         {.command = "show", .help = "show status | config | tz | time", .func = cmd_show},
-        {.command = "node", .help = "node selftest", .func = cmd_node},
+        {.command = "node", .help = "node add|key|del|list|scan|selftest", .func = cmd_node},
         {.command = "set", .help = "set wifi|hostname|tz|ntp ... (no args: usage)", .func = cmd_set},
         {.command = "save", .help = "write settings to NVS", .func = cmd_save},
         {.command = "reboot", .help = "restart (saves BSEC state)", .func = cmd_reboot},

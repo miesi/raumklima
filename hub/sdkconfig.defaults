@@ -76,3 +76,26 @@ CONFIG_LOG_MAXIMUM_LEVEL_DEBUG=y
 
 # Metrics: sensor values plus read_ms/read_errors per sensor plus ~20 hub.* self monitoring keys
 CONFIG_HUB_METRICS_MAX=128
+
+# Bluetooth LE for the sensor nodes (../protocol/README.md): NimBLE, observer role only
+# (receive advertising, no connections in protocol v0). The nodes send extended advertising.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=n
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=n
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=n
+# BLE 5 extended scanning; the node packets are longer than 31 bytes
+CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT=y
+CONFIG_BT_NIMBLE_EXT_SCAN=y
+# NimBLE has the extended advertising report (BLE_GAP_EVENT_EXT_DISC) only with EXT_ADV
+# (ble_gap.h: #if MYNEWT_VAL(BLE_EXT_ADV)); the hub does not advertise
+CONFIG_BT_NIMBLE_EXT_ADV=y
+CONFIG_BT_NIMBLE_ENABLE_PERIODIC_ADV=n
+# no periodic advertising sync: not used, saves memory
+CONFIG_BT_NIMBLE_ENABLE_PERIODIC_SYNC=n
+# NimBLE host memory in PSRAM: with internal memory the hub had only 13.5 KB internal heap left
+# (2026-12-04, before: 117 KB). The controller memory stays internal.
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+# controller activities: one scan (default 6)
+CONFIG_BT_CTRL_BLE_MAX_ACT=2

@@ -34,14 +34,16 @@ def main():
     ap.add_argument("-c", "--cmd", action="append", default=[], help="console command, repeatable")
     ap.add_argument("--cmd-delay", type=float, default=1.5, help="seconds before each command")
     ap.add_argument("--repeat", type=int, default=1, help="send the command list this many times")
+    ap.add_argument("--dtr", action="store_true",
+                    help="set DTR (XIAO nRF54L15: its SAMD11 sends console data only with DTR)")
     a = ap.parse_args()
     a.port = a.port or find_port()
 
-    # DTR drives IO0 through the auto-reset transistor: keep it inactive, or the chip boots
-    # into the ROM download mode.
+    # CrowPanel: DTR drives IO0 through the auto-reset transistor: keep it inactive, or the
+    # chip boots into the ROM download mode. XIAO nRF54L15: --dtr.
     s = serial.Serial()
     s.port, s.baudrate, s.timeout = a.port, a.baud, 0.1
-    s.dtr = False
+    s.dtr = a.dtr
     s.rts = False
     s.open()
     if a.reset:
