@@ -8,7 +8,7 @@ trap 'rm -rf "$out"' EXIT
 cc -std=c11 -Wall -Wextra -Werror -O1 -Icomponents/knx/include \
    components/knx/knx_proto.c components/knx/test/test_knx_proto.c -lm -o "$out/test_knx_proto"
 "$out/test_knx_proto"
-cc -std=c11 -Wall -Wextra -Werror -O1 -Icomponents/nodes/include -I../protocol/include \
+cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -Icomponents/nodes/include -I../protocol/include \
    components/nodes/nodes_logic.c components/nodes/test/test_nodes_logic.c -o "$out/test_nodes_logic"
 "$out/test_nodes_logic"
 ../protocol/test.sh

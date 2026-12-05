@@ -41,6 +41,69 @@ plan is in `../docs/plan.md`.
   the saved counter. It saves the counter each 1000 measurements.
 - A node without a key does not send.
 
+## Hardware of node 2 (2026-12-05)
+
+- Seeed XIAO nRF54L15 with a LiPo cell on the battery pads of the board.
+- BME280 on D4/D5 as node 1.
+- Sharp Memory Display 1.3 inch, 168 x 144 (Thomas, 2026-11-26; Zephyr driver `sharp,ls0xx`,
+  type LS013B7DH05 in its list, VERIFIED: `dts/bindings/display/sharp,ls0xx.yaml`):
+
+| Display pin | XIAO | nRF54L15 | Function |
+|---|---|---|---|
+| SCLK | D8 | P2.01 | SPI clock, `spi00` of the board |
+| MOSI (DI) | D10 | P2.02 | SPI data |
+| CS | D3 | P1.07 | chip select, active high |
+| EXTIN | D2 | P1.06 | VCOM toggle from the node (driver thread, 1 Hz) |
+| EXTMD | 3V3 | - | VCOM through EXTIN |
+| DISP | 3V3 | - | display always on |
+
+VERIFIED: D-pin to port mapping in `boards/seeed/xiao_nrf54l15/seeed_xiao_connector.dtsi`,
+`spi00` pins in `xiao_nrf54l15-pinctrl.dtsi` (NCS v3.4.3).
+
+## One firmware for all nodes
+
+- All nodes have the same firmware. The devicetree has all sensors, the display and the
+  battery input. A sensor that does not answer at start is not used.
+- The display cannot be detected (it has no read line). The setting `rk display on|off`
+  (default off) enables it. With the display on, the node sets bit 15 of the layout ("wants
+  time") and receives the time reply of the hub.
+- The battery cannot be detected reliably: without a cell, the charger output on the battery
+  pads also has a voltage (ASSUMPTION). The setting `rk battery on|off` (default off) enables
+  the measurement. Thus a battery can also be soldered to node 1 later.
+
+## Battery
+
+- Measurement: the board has a divider 1:2 from the battery to AIN7 (P1.14), switched with
+  P1.15 (`vbat-pwr` in the board devicetree). VERIFIED: Seeed schematic XIAO nRF54L15 V1.2
+  ("Battery voltage = ADC sampling voltage * 2.0") and Seeed wiki (AIN7_VBAT, P1.14).
+- The node switches the divider on only for the measurement (once each interval), because the
+  divider takes current from the cell all the time.
+- Percent from the voltage, LiPo table (ASSUMPTION: a typical curve at low load, not from the
+  data of this cell): 4.20 V = 100 %, 3.85 V = 55 %, 3.73 V = 20 %, 3.61 V = 5 %, 3.27 V = 0 %,
+  linear between the points of the table in `src/nodelogic.c`.
+- Capacity: `rk capacity <mAh>` (saved, 50 to 20000; Thomas' cell: 3700 mAh printed on it).
+  At this time only `rk status` uses it (remaining mAh = percent x capacity). The percent
+  comes from the voltage only. A later use: battery life from the measured current.
+- While USB charges the cell, the voltage is higher than at rest. Then the percent is too high
+  (ASSUMPTION: the charge state is not available to the nRF54L15).
+- Radio: battery (0x01, %) and voltage (0x0C) with layout bit 6 (`../protocol/README.md`).
+
+## Display
+
+- Layout (168 x 144 pixels, fonts of the Zephyr character framebuffer 10x16 and 20x32):
+  - line 1: time HH:MM (large); on the right a battery symbol with 4 bars and the percent.
+  - line 2: date DD.MM.YYYY.
+  - then the values: one air sensor (SHT4x, else BME280, else BME680): temperature and
+    humidity; pressure; the DS18B20.
+  - last line: status (no time, no hub, two hubs).
+- Update: each minute, or each second with `rk seconds on` (for the measurement of the power
+  consumption, `../docs/plan.md`).
+- Time: only after a time reply of the hub (`../protocol/README.md`, "Time reply"). No reply
+  for 3600 s: the notice "no hub". After 24 h without a reply, the node does not show the time
+  (`../docs/plan.md`).
+- Battery symbol: frame with a contact, 4 bars (one bar for each 25 %, rounded up). Battery
+  off: no symbol.
+
 ## Found on the hardware (2026-12-04)
 
 - Zephyr `w1_reset_select()` sends SKIP ROM if the devicetree has fewer than 2 devices on the
@@ -64,6 +127,15 @@ plan is in `../docs/plan.md`.
   1020.8 hPa, on the hub as `balkon_bme680.*`. ASSUMPTION: the gas heater (Zephyr: always on)
   makes the BME680 temperature increase.
 
+- 2026-12-05, node 2: 1 MHz on `spi00` gave -EINVAL. `spi00` runs from 128 MHz with an even
+  divisor of 4 to 126 (VERIFIED: nrfx `nrf54l15_application_peripherals.h`). Now 1.067 MHz.
+- 2026-12-05, node 2: all I2C devices time out (`i2c scan` very slow, no device; SHT4x and
+  DS2484 init -116). The BME280 is not found. Cause not known (wiring, pull-up resistors).
+- 2026-12-05, node 2: the display shows nothing (Thomas). The driver gives no error. Together
+  with the dead I2C bus: ASSUMPTION, a supply or GND line of the breadboard is open.
+- 2026-12-05, node 2: battery 3704 mV to 3722 mV with USB connected (not measured with a
+  meter). Time reply: received 57 ms to 196 ms after the first packet; time error +-0.5 s.
+
 ## Console (Zephyr shell)
 
 | Command | Function |
@@ -73,10 +145,15 @@ plan is in `../docs/plan.md`.
 | `rk interval <s>` | set the measurement interval |
 | `rk send` | measure and send now |
 | `rk selftest` | AES-CCM against the BTHome example |
+| `rk display on\|off` | display and time reply on or off (saved) |
+| `rk battery on\|off` | battery measurement on or off (saved) |
+| `rk seconds on\|off` | display each second or each minute (saved) |
+| `rk capacity <mAh>` | capacity of the cell (saved) |
 | `i2c scan i2c@c8000` | devices on the sensor bus (Zephyr I2C shell) |
 
 ## Test
 
-- Host test of the shared code: `../protocol/test.sh`.
+- Host test of the shared code: `../protocol/test.sh`. Host test of the node logic (battery
+  percent, display time): `tools/test_host.sh`.
 - Device: `rk status` shows the values. The hub shows the node values with the correct
   counter. A packet with a changed byte is refused by the hub (MIC).

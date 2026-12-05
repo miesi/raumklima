@@ -1,5 +1,7 @@
 #include "nodes_logic.h"
 
+#include <time.h>
+
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
@@ -184,4 +186,63 @@ uint32_t nodes_missed(bool have_last, uint32_t last, uint32_t counter)
 nodes_level_t nodes_silence(int64_t age_us)
 {
     return age_us >= NODES_ALARM_US ? NODES_ALARM : (age_us >= NODES_WARN_US ? NODES_WARN : NODES_OK);
+}
+
+// ---------------------------------------------------------------- time reply
+
+// days since 1970-01-01 of a civil date (H. Hinnant, "chrono-Compatible Low-Level Date
+// Algorithms", days_from_civil)
+static int64_t days_from_civil(int64_t y, int m, int d)
+{
+    y -= m <= 2;
+    int64_t era = (y >= 0 ? y : y - 399) / 400;
+    int64_t yoe = y - era * 400;
+    int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+// local time - UTC in minutes at t (TZ rule of the C library)
+static int offset_min(int64_t t)
+{
+    time_t tt = (time_t)t;
+    struct tm l;
+    localtime_r(&tt, &l);
+    int64_t as_utc = days_from_civil(l.tm_year + 1900, l.tm_mon + 1, l.tm_mday) * 86400 + l.tm_hour * 3600 +
+                     l.tm_min * 60 + l.tm_sec;
+    return (int)((as_utc - t) / 60);
+}
+
+void nodes_time_info(int64_t now, rk_time_t *out)
+{
+    out->utc = (uint32_t)now;
+    out->off_min = (int16_t)offset_min(now);
+    out->next_utc = RK_TIME_NONE;
+    out->next_off_min = out->off_min;
+    for (int64_t lo = now, hi = now + 86400; hi <= now + 400LL * 86400; lo = hi, hi += 86400) {
+        if (offset_min(hi) == out->off_min) {
+            continue;
+        }
+        while (hi - lo > 1) {   // the first second with the new offset
+            int64_t mid = lo + (hi - lo) / 2;
+            if (offset_min(mid) == out->off_min) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        out->next_utc = (uint32_t)hi;
+        out->next_off_min = (int16_t)offset_min(hi);
+        return;
+    }
+}
+
+bool nodes_wants_time(const rk_obj_t *o, int n)
+{
+    for (int i = 0; i < n; i++) {
+        if (o[i].id == RK_OBJ_LAYOUT && o[i].valid) {
+            return ((uint32_t)o[i].value & RK_LAYOUT_WANT_TIME) != 0;
+        }
+    }
+    return false;
 }

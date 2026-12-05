@@ -9,6 +9,9 @@ target_include_directories(app PRIVATE ${P}/include)
 target_sources(app PRIVATE
     src/main.c
     src/ow.c
+    src/battery.c
+    src/display.c
+    src/nodelogic.c
     ${P}/src/rk_bthome.c
     ${P}/src/rk_ccm_psa.c
     ${P}/src/rk_selftest.c)

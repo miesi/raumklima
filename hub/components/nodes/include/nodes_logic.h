@@ -39,6 +39,14 @@ uint32_t nodes_missed(bool have_last, uint32_t last, uint32_t counter);
 
 nodes_level_t nodes_silence(int64_t age_us);
 
+// true if the layout object has RK_LAYOUT_WANT_TIME (protocol/README.md "Time reply")
+bool nodes_wants_time(const rk_obj_t *o, int n);
+
+// Time reply data (protocol/README.md "Time reply") for UTC now, from the TZ rule of the C
+// library (tzset()): offset now, the next change in 400 days (or RK_TIME_NONE) and the offset
+// after it.
+void nodes_time_info(int64_t now, rk_time_t *out);
+
 #ifdef __cplusplus
 }
 #endif

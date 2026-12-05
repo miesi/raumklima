@@ -1,8 +1,8 @@
 # Radio protocol v0 (node to hub)
 
-Status: accepted by Thomas 2026-12-04 (draft for the open points below). Version 0 has the uplink only: a node sends
-its sensor values, the hubs receive them. The downlink (time, name, configuration) comes in
-version 1. The system plan is in `../docs/plan.md`.
+Status: version 0 accepted by Thomas 2026-12-04. Version 0 has the uplink only: a node sends
+its sensor values, the hubs receive them. Version 1 adds the time reply of the hub (2026-12-05,
+"Time reply"). Name and configuration come later. The system plan is in `../docs/plan.md`.
 
 ## Why
 
@@ -56,7 +56,8 @@ of the object IDs, as BTHome requires):
 
 - The layout object tells the hub which sensors the node has. Thus the hub knows the sensor
   of each position. Bits: 0 = SHT4x, 1 = BME280, 2 = BME680, 4 and 5 = number of DS18B20
-  (0 to 3), 6 = battery and voltage, 7 = Chirp. BTHome calls the object ID 0xF0 "device type
+  (0 to 3), 6 = battery and voltage, 7 = Chirp, 15 = the node wants a time reply (it has a
+  display; version 1, "Time reply"). Bit 15 is a flag, not a sensor. BTHome calls the object ID 0xF0 "device type
   id". We use it for the layout. This is our rule, not a BTHome rule.
 - Only the sensors in the layout have positions. Example: layout `0x0023` (SHT4x, BME280, 2
   DS18B20) gives 4 temperatures: SHT4x, BME280, DS18B20 1, DS18B20 2.
@@ -108,8 +109,57 @@ of the object IDs, as BTHome requires):
   address `54:48:E6:8F:80:A5`, counter 1122867, objects `02CA09 03BF13`, service data
   `d2fc41e445f3c9962b332211006c7c4519`.
 
+## Time reply (version 1, downlink)
+
+Status: spec 2026-12-05 (Thomas: "bau uhrzeit transport ueber bthome"). It replaces the
+proposal with a connection (connectable packets, GATT). `../docs/plan.md` already has the
+timing: after its packets, a node with a display keeps its receiver on; the primary hub replies
+in this time.
+
+Why without a connection: the hub stays observer and broadcaster only (no GATT, no
+connection state), and the node needs no connectable packets.
+
+- Trigger: the primary hub accepts a new counter of a node (replay check passed) and the
+  layout object has bit 15 ("wants time", Thomas 2026-12-05). Then it sends one time reply to
+  this node. A node without bit 15 gets no reply: each reply takes radio time from the scan of
+  the hub (2026-12-05, replies to all nodes for 2 s: 18 of 36 packets received, before 25
+  of 30). A secondary hub does not reply. The hub replies only if its
+  clock has a time sync (SNTP).
+- Packet: extended advertising, non-connectable, non-scannable, the address of the hub. One
+  AD structure: service data 0xFCD2, device information `0x41`, encrypted with the key of the
+  node. The counter field is the counter of the node packet that the hub replies to (echo).
+  The nonce has the hub address, thus it is not the nonce of the node packet.
+- Repetition: the hub sends the same bytes for 1 s, interval 100 ms (approximately 10 packets).
+  The node received the reply 57 ms to 196 ms after its first packet (2026-12-05).
+  It encrypts one time for each reply, thus a nonce never has two different contents.
+- Objects, in this order:
+
+| Object | ID | Format | Content |
+|---|---|---|---|
+| timestamp | 0x50 | uint32, s | UTC (BTHome object "timestamp") |
+| offset now | 0xF8 | sint16, min | local time - UTC at the timestamp (our object) |
+| next change | 0xF9 | uint32, s | UTC of the next change of the offset; 0xFFFFFFFF = none in 400 days (our object) |
+| offset after | 0xFA | sint16, min | offset after the next change (our object) |
+
+- The node calculates the local time from these values. It does not parse a time zone rule.
+  One reply each 6 months is sufficient for the summer time. In practice the node gets a
+  reply after each measurement.
+- The node accepts a reply only if:
+  - the MIC is correct with its own key and the address of the sender,
+  - the counter is the counter of its last packet (a recorded old reply has an old counter),
+  - all 4 objects are there and no other object.
+- Error of the time: the hub takes the timestamp (whole seconds, truncated) when it makes the
+  reply, after the first packet of the node that it receives. The node takes the time of the
+  reception plus 0.5 s. Thus the error is approximately +-0.5 s (VERIFIED 2026-12-05 against
+  the Mac clock: +0.16 s, then -0.04 s to -0.36 s). Sufficient for a display in minutes.
+- Node: the node starts its scan before its first packet and scans for at most 1.5 s from
+  then. It stops 0.3 s after the first good reply (a second hub can reply in this time). A node
+  without a display does not scan. A first test scanned only after the 3 packets: the node
+  was 0.4 s to 0.7 s late, because the reply had the time of the first packet.
+- More than one hub: if replies from 2 different addresses arrive in one scan, the node shows
+  a warning (`../docs/plan.md`: only one primary hub).
+
 ## Open points
 
 1. Water level object ID.
-2. Time and configuration (version 1). Proposal: a node with a display sends connectable
-   advertising packets. The primary hub connects, writes the time, and disconnects.
+2. Configuration downlink (name, key): pairing in step 6.

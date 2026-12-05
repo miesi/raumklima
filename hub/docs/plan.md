@@ -517,6 +517,25 @@ Design, facts and test results: `../../docs/plan.md`, section "KNX". In the hub:
   1100 hPa, no BME690. After the change (VERIFIED): BME690 1018.95 hPa, BME280 1018.73 hPa,
   node BME280 1019.05 hPa.
 
+### Time reply to the nodes (2026-12-05)
+
+- Spec: `../../protocol/README.md`, "Time reply". The hub is now observer and broadcaster
+  (`CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y`), one extended advertising set (instance 0, public
+  address, 100 ms, 1 s). Controller activities: scan + 1 advertising set =
+  `CONFIG_BT_CTRL_BLE_MAX_ACT=2`.
+- Only the primary hub with a time sync replies, once for each new counter of a node with
+  layout bit 15 ("wants time"). A reply to another node stops the running one (one set).
+- First version (replies to all nodes, 2 s): in 5 min the hub received 18 of 36 packets (before:
+  25 of 30 in 10 min), no measurement lost. Thus now: replies only on request, 1 s.
+- Test 2026-12-05, 10 min, replies only to `bad`, 1 s (VERIFIED): `balkon` 29 of 33 packets
+  (88 %), `bad` 19 of 30 packets (63 %), 10 replies, 0 errors, no measurement lost.
+  ASSUMPTION: the reply of the hub covers the repetitions of `bad` (same time on the radio).
+- Offset and next change from the TZ rule (`nodes_time_info()` in `nodes_logic.c`, host test
+  with the CET rule: changes 2026-03-29 01:00 UTC and 2026-10-25 01:00 UTC).
+- `node scan` shows the replies and the errors.
+- Test 2026-12-05 (VERIFIED): 3 replies, 0 errors in the first 100 s. Node 2 gets the time
+  (next change 1806195600 = 2027-03-28 01:00 UTC, correct for CET).
+
 ### Next hub tasks
 
 - Roles between hubs, mDNS, receiver for nodes: see `../../docs/plan.md`. Step 4 starts when

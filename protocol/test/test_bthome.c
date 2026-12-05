@@ -151,6 +151,50 @@ int main(void)
     CHECK(rk_replay_accept(&rp, 9) == false, "older");
     CHECK(rk_replay_accept(&rp, 11) == true, "newer");
 
+    // time reply (README "Time reply"): object bytes, little endian
+    size_t tn = 0;
+    tn += rk_bthome_put(b + tn, sizeof(b) - tn, RK_OBJ_TIMESTAMP, 1764950400, true);
+    tn += rk_bthome_put(b + tn, sizeof(b) - tn, RK_OBJ_TZ_NOW, 60, true);
+    tn += rk_bthome_put(b + tn, sizeof(b) - tn, RK_OBJ_TZ_NEXT, 1774746000, true);
+    tn += rk_bthome_put(b + tn, sizeof(b) - tn, RK_OBJ_TZ_AFTER, -300, true);
+    hex(b, tn, h);
+    CHECK(strcmp(h, "5080013369f83c00f99079c869fad4fe") == 0, "time objects: %s", h);
+    k = rk_bthome_parse(b, tn, o, 8);
+    CHECK(k == 4 && o[0].value == 1764950400.0 && o[1].value == 60 && o[2].value == 1774746000.0 && o[3].value == -300,
+          "time objects parse k=%d", k);
+    CHECK(rk_bthome_put(b, sizeof(b), RK_OBJ_TIMESTAMP, 4294967295.0, true) == 0, "timestamp on the marker");
+    CHECK(rk_bthome_put(b, sizeof(b), RK_OBJ_TIMESTAMP, 0, false) == 5 && b[1] == 0xFF && b[4] == 0xFF,
+          "timestamp no value");
+
+    // time reply: make and check
+    uint8_t hub[6], rep[64];
+    unhex("a0b1c2d3e4f5", hub);
+    rk_time_t tt = {.utc = 1764950400, .off_min = 60, .next_utc = 1774746000, .next_off_min = 120}, got;
+    size_t rl = rk_time_reply_make(key, hub, 4711, &tt, rep, sizeof(rep), rk_ccm_openssl);
+    CHECK(rl == 3 + 16 + 4 + 4, "reply length %zu", rl);
+    memset(&got, 0, sizeof(got));
+    r = rk_time_reply_check(key, hub, rep, rl, 4711, &got, rk_ccm_openssl);
+    CHECK(r == 0 && got.utc == tt.utc && got.off_min == 60 && got.next_utc == tt.next_utc && got.next_off_min == 120,
+          "reply check r=%d", r);
+    CHECK(rk_time_reply_check(key, hub, rep, rl, 4712, &got, rk_ccm_openssl) == RK_E_STALE, "old reply");
+    CHECK(rk_time_reply_check(key, addr, rep, rl, 4711, &got, rk_ccm_openssl) == RK_E_MIC, "other hub address");
+    rep[5] ^= 1;
+    CHECK(rk_time_reply_check(key, hub, rep, rl, 4711, &got, rk_ccm_openssl) == RK_E_MIC, "changed reply");
+    rep[5] ^= 1;
+    tt.next_utc = RK_TIME_NONE;
+    rl = rk_time_reply_make(key, hub, 4711, &tt, rep, sizeof(rep), rk_ccm_openssl);
+    CHECK(rk_time_reply_check(key, hub, rep, rl, 4711, &got, rk_ccm_openssl) == 0 && got.next_utc == RK_TIME_NONE,
+          "no next change");
+    // a node packet (sensor objects) with the right key and counter is not a time reply
+    sl = rk_bthome_encrypt(key, hub, 4711, objs, n, svc, sizeof(svc), rk_ccm_openssl);
+    CHECK(rk_time_reply_check(key, hub, svc, sl, 4711, &got, rk_ccm_openssl) == RK_E_FORMAT, "sensor packet");
+
+    // local offset at a time
+    tt.next_utc = 1774746000;
+    CHECK(rk_time_offset_at(&tt, 1774745999) == 60 && rk_time_offset_at(&tt, 1774746000) == 120, "offset change");
+    tt.next_utc = RK_TIME_NONE;
+    CHECK(rk_time_offset_at(&tt, 4000000000u) == 60, "offset without change");
+
     CHECK(rk_selftest(rk_ccm_openssl) == 0, "selftest with OpenSSL");
 
     printf("%s (%d failures)\n", fails ? "FAILED" : "all tests passed", fails);

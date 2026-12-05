@@ -1048,6 +1048,8 @@ static int cmd_node(int argc, char **argv)
         nodes_get_status(&s);
         printf("scan %s (rc %d, window %d %%), BTHome packets %lu, queue full %lu\n", s.scanning ? "on" : "OFF", s.scan_rc, nodes_window(),
                (unsigned long)s.adv_seen, (unsigned long)s.queue_full);
+        printf("time replies %lu, errors %lu (last rc %d)\n", (unsigned long)s.replies, (unsigned long)s.reply_errors,
+               s.reply_rc);
         return 0;
     }
     if (argc == 3 && strcmp(argv[1], "window") == 0) {

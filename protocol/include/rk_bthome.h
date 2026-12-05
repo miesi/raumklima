@@ -26,6 +26,13 @@ extern "C" {
 #define RK_OBJ_MOISTURE 0x14      // uint16, 0.01 %
 #define RK_OBJ_LAYOUT 0xF0        // uint16, our sensor bit mask (BTHome: device type id)
 
+// time reply, hub to node (README "Time reply")
+#define RK_OBJ_TIMESTAMP 0x50     // uint32, s UTC (BTHome)
+#define RK_OBJ_TZ_NOW 0xF8        // sint16, min: local time - UTC (ours)
+#define RK_OBJ_TZ_NEXT 0xF9       // uint32, s UTC of the next offset change (ours)
+#define RK_OBJ_TZ_AFTER 0xFA      // sint16, min: offset after that change (ours)
+#define RK_TIME_NONE 0xFFFFFFFFu  // RK_OBJ_TZ_NEXT: no change in the next 400 days
+
 // layout bits (README.md, "Objects")
 #define RK_LAYOUT_SHT4X 0x0001
 #define RK_LAYOUT_BME280 0x0002
@@ -34,11 +41,13 @@ extern "C" {
 #define RK_LAYOUT_OW_MASK 0x0030
 #define RK_LAYOUT_BATTERY 0x0040
 #define RK_LAYOUT_CHIRP 0x0080
+#define RK_LAYOUT_WANT_TIME 0x8000   // flag: the node wants a time reply (version 1)
 
 #define RK_E_SHORT -1    // data too short or object cut
 #define RK_E_FORMAT -2   // not encrypted BTHome v2, wrong UUID, unknown object, wrong order
 #define RK_E_MIC -3      // AES-CCM check failed (other key, other address, changed data)
 #define RK_E_SPACE -4    // output buffer too small
+#define RK_E_STALE -5    // time reply for another counter (old or recorded)
 
 // encrypt != 0: in = plaintext, writes out and mic. encrypt == 0: in = ciphertext, checks mic,
 // writes out. Returns 0 if successful (decrypt: only if the MIC is correct). out has room for
@@ -77,6 +86,26 @@ typedef struct {
     uint32_t last;
 } rk_replay_t;
 bool rk_replay_accept(rk_replay_t *r, uint32_t counter);
+
+// Time reply (README "Time reply"). off_min: local time - UTC in minutes.
+typedef struct {
+    uint32_t utc;
+    int16_t off_min;
+    uint32_t next_utc;   // RK_TIME_NONE: no change
+    int16_t next_off_min;
+} rk_time_t;
+
+// Hub: the service data of a reply to the node packet with node_counter. hub_addr: the address
+// that the hub sends with, most significant byte first. Returns its length, 0 on an error.
+size_t rk_time_reply_make(const uint8_t key[RK_KEY_LEN], const uint8_t hub_addr[6], uint32_t node_counter,
+                          const rk_time_t *t, uint8_t *svc, size_t len, rk_ccm_fn ccm);
+
+// Node: 0 if svc is a correct reply to the packet with counter expected; else RK_E_*.
+int rk_time_reply_check(const uint8_t key[RK_KEY_LEN], const uint8_t hub_addr[6], const uint8_t *svc, size_t len,
+                        uint32_t expected, rk_time_t *t, rk_ccm_fn ccm);
+
+// The offset in minutes that applies at utc.
+int rk_time_offset_at(const rk_time_t *t, uint32_t utc);
 
 // Platform AES-CCM: rk_ccm_psa.c (devices; call psa_crypto_init() first).
 int rk_ccm_psa(int encrypt, const uint8_t key[RK_KEY_LEN], const uint8_t nonce[RK_NONCE_LEN], const uint8_t *in,

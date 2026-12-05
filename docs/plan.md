@@ -235,7 +235,11 @@ Each step has a result that Thomas can see.
    packets, no measurement lost. Wi-Fi ping to the hub the same (1.9 % / 2.0 % loss, 74 / 77
    ms). The hub scans 100 % now.
 6. Pairing, names, registry, `config dump` and `config restore`.
-7. Time sync and Sharp memory display.
+7. Time sync and Sharp memory display. Started 2026-12-05: time reply of the primary hub
+   (`protocol/README.md`, "Time reply"), node 2 with display and battery (`node/README.md`).
+   VERIFIED: the node receives the reply 57 ms to 196 ms after its first packet; time error
+   +-0.5 s against the Mac clock. Node 2 is `bad`. All nodes have one firmware (Thomas,
+   2026-12-05). Open: the display of `bad` shows nothing, and its I2C bus does not answer.
 8. Indoor node complete: DS2484, Chirp, TMAG5273, LiPo, fuel gauge.
 9. Outdoor node, measurement of the power consumption, calculation of the battery life.
 

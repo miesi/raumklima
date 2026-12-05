@@ -1,7 +1,9 @@
 #include "nodes.h"
 
 #include <string.h>
+#include <time.h>
 
+#include "appcfg.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -16,6 +18,7 @@
 #include "nimble/nimble_port_freertos.h"
 #include "nvs.h"
 #include "psa/crypto.h"
+#include "timesync.h"
 
 static const char *TAG = "nodes";
 
@@ -26,6 +29,10 @@ static const char *TAG = "nodes";
 #define QUEUE_LEN 16
 #define SVC_MAX 64
 #define TASK_WAIT_US (10LL * 1000 * 1000)
+// time reply (protocol/README.md "Time reply"): 1 s at 100 ms, advertising instance 0
+#define REPLY_INSTANCE 0
+#define REPLY_ITVL 160          // 0.625 ms units: 100 ms
+#define REPLY_DURATION 100      // 10 ms units: 1 s (the node got it after 57 to 196 ms)
 
 typedef struct {
     uint8_t addr[6];          // as printed (most significant byte first)
@@ -55,6 +62,8 @@ static QueueHandle_t s_q;
 static nodes_status_t s_st;
 static int64_t s_start_us;
 static int s_window_pct = 100;   // scan window in % of SCAN_ITVL, console "node window"
+static bool s_adv_ready;          // reply instance configured (host synced)
+static uint8_t s_own_addr[6];     // public address, most significant byte first (nonce of the reply)
 
 // ---------------------------------------------------------------- registry (NVS)
 
@@ -234,6 +243,54 @@ static void unknown_seen(const pkt_t *p)
     s_unknown[i].packets++;
 }
 
+// protocol/README.md "Time reply": only the primary hub with a time sync replies, once for each
+// new counter of a node that wants it (layout bit 15). One advertising instance: a reply to another node replaces the running one.
+static void send_reply(const uint8_t key[RK_KEY_LEN], uint32_t ctr, const char *name)
+{
+    appcfg_t c;
+    appcfg_get(&c);
+    timesync_status_t ts;
+    timesync_get_status(&ts);
+    if (!s_adv_ready || c.role != APPCFG_ROLE_PRIMARY || !ts.synced) {
+        return;
+    }
+    rk_time_t t;
+    nodes_time_info((int64_t)time(NULL), &t);
+    uint8_t ad[2 + 40];
+    size_t sl = rk_time_reply_make(key, s_own_addr, ctr, &t, ad + 2, sizeof(ad) - 2, rk_ccm_psa);
+    int rc = -1;
+    if (sl) {
+        ad[0] = (uint8_t)(sl + 1);   // AD length: type + data
+        ad[1] = BLE_HS_ADV_TYPE_SVC_DATA_UUID16;
+        if (ble_gap_ext_adv_active(REPLY_INSTANCE)) {
+            ble_gap_ext_adv_stop(REPLY_INSTANCE);
+        }
+        struct os_mbuf *m = os_msys_get_pkthdr(sizeof(ad), 0);
+        rc = m ? os_mbuf_append(m, ad, sl + 2) : BLE_HS_ENOMEM;
+        if (rc == 0) {
+            rc = ble_gap_ext_adv_set_data(REPLY_INSTANCE, m);   // takes the mbuf, also on an error
+        } else if (m) {
+            os_mbuf_free_chain(m);
+        }
+        if (rc == 0) {
+            rc = ble_gap_ext_adv_start(REPLY_INSTANCE, REPLY_DURATION, 0);
+        }
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (rc == 0) {
+        s_st.replies++;
+    } else {
+        s_st.reply_errors++;
+        s_st.reply_rc = rc;
+    }
+    xSemaphoreGive(s_lock);
+    if (rc != 0) {
+        ESP_LOGW(TAG, "event=reply_failed name=%s rc=%d", name, rc);
+    } else {
+        ESP_LOGD(TAG, "event=reply name=%s counter=%lu", name, (unsigned long)ctr);
+    }
+}
+
 static void handle(const pkt_t *p)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -254,7 +311,6 @@ static void handle(const pkt_t *p)
     size_t on = sizeof(objs);
     uint32_t ctr = 0;
     int r = rk_bthome_decrypt(key, p->addr, p->svc, p->len, objs, &on, &ctr, rk_ccm_psa);
-    memset(key, 0, sizeof(key));
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     i = find_addr(p->addr);   // the registry can change while we decrypt
@@ -266,6 +322,7 @@ static void handle(const pkt_t *p)
     if (r != 0) {
         n->info.mic_errors++;
         xSemaphoreGive(s_lock);
+        memset(key, 0, sizeof(key));
         ESP_LOGW(TAG, "event=packet_refused name=%s result=%d hint=\"other key or changed data\"", name, r);
         return;
     }
@@ -280,6 +337,7 @@ static void handle(const pkt_t *p)
                      (unsigned long)last);
         }
         xSemaphoreGive(s_lock);
+        memset(key, 0, sizeof(key));
         return;
     }
     n->info.missed += nodes_missed(had, last, ctr);
@@ -297,6 +355,10 @@ static void handle(const pkt_t *p)
     }
     rk_obj_t o[20];
     int k = rk_bthome_parse(objs, on, o, 20);
+    if (k > 0 && nodes_wants_time(o, k)) {
+        send_reply(key, ctr, name);
+    }
+    memset(key, 0, sizeof(key));
     if (k < 0) {
         ESP_LOGW(TAG, "event=parse_failed name=%s result=%d", name, k);
         return;
@@ -465,8 +527,40 @@ int nodes_window(void)
     return s_window_pct;
 }
 
+// advertising instance for the time reply: non-connectable, non-scannable extended
+// advertising with the public address (its bytes are in the nonce of the reply)
+static void reply_configure(void)
+{
+    uint8_t a[6];
+    int rc = ble_hs_id_copy_addr(BLE_ADDR_PUBLIC, a, NULL);
+    if (rc == 0) {
+        for (int i = 0; i < 6; i++) {
+            s_own_addr[i] = a[5 - i];   // NimBLE: least significant byte first
+        }
+        struct ble_gap_ext_adv_params pr = {
+            .own_addr_type = BLE_OWN_ADDR_PUBLIC,
+            .itvl_min = REPLY_ITVL,
+            .itvl_max = REPLY_ITVL,
+            .channel_map = 0x07,   // all 3 primary channels
+            .primary_phy = BLE_HCI_LE_PHY_1M,
+            .secondary_phy = BLE_HCI_LE_PHY_1M,
+            .tx_power = 127,       // no preference
+            .sid = 1,
+        };
+        rc = ble_gap_ext_adv_configure(REPLY_INSTANCE, &pr, NULL, NULL, NULL);
+    }
+    s_adv_ready = rc == 0;
+    if (rc != 0) {
+        ESP_LOGE(TAG, "event=reply_configure_failed rc=%d", rc);
+    } else {
+        ESP_LOGI(TAG, "event=reply_ready addr=%02X:%02X:%02X:%02X:%02X:%02X", s_own_addr[0], s_own_addr[1],
+                 s_own_addr[2], s_own_addr[3], s_own_addr[4], s_own_addr[5]);
+    }
+}
+
 static void on_sync(void)
 {
+    reply_configure();
     scan_start();
 }
 

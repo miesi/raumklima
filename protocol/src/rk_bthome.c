@@ -76,7 +76,11 @@ static const objdef_t k_objs[] = {
     {RK_OBJ_PRESSURE, 3, false, 0.01},
     {RK_OBJ_VOLTAGE, 2, false, 0.001},
     {RK_OBJ_MOISTURE, 2, false, 0.01},
+    {RK_OBJ_TIMESTAMP, 4, false, 1.0},
     {RK_OBJ_LAYOUT, 2, false, 1.0},
+    {RK_OBJ_TZ_NOW, 2, true, 1.0},
+    {RK_OBJ_TZ_NEXT, 4, false, 1.0},
+    {RK_OBJ_TZ_AFTER, 2, true, 1.0},
 };
 
 static const objdef_t *objdef(uint8_t id)
@@ -89,13 +93,15 @@ static const objdef_t *objdef(uint8_t id)
     return NULL;
 }
 
-// "no value" (our rule): 0xFF (1 byte), 0x7FFF (2 bytes), 0xFFFFFF (3 bytes). The layout has none.
+// "no value" (our rule): 0xFF (1 byte), 0x7FFF (2 bytes), 0xFFFFFF (3 bytes), 0xFFFFFFFF
+// (4 bytes). The layout has none.
 static uint32_t novalue(const objdef_t *d)
 {
     if (d->id == RK_OBJ_LAYOUT) {
         return 0xFFFFFFFF;
     }
-    return d->size == 1 ? 0xFF : (d->size == 2 ? 0x7FFF : 0xFFFFFF);
+    static const uint32_t m[] = {0, 0xFF, 0x7FFF, 0xFFFFFF, 0xFFFFFFFF};
+    return m[d->size];
 }
 
 int rk_bthome_parse(const uint8_t *objs, size_t n, rk_obj_t *out, int max)
@@ -120,7 +126,7 @@ int rk_bthome_parse(const uint8_t *objs, size_t n, rk_obj_t *out, int max)
         out[k].id = d->id;
         out[k].index = index;
         out[k].valid = raw != novalue(d);
-        int32_t v = (d->is_signed && d->size == 2) ? (int16_t)raw : (int32_t)raw;
+        int64_t v = (d->is_signed && d->size == 2) ? (int16_t)raw : (int64_t)raw;
         out[k].value = out[k].valid ? v * d->factor : 0;
         k++;
         i += 1 + d->size;
@@ -143,7 +149,7 @@ size_t rk_bthome_put(uint8_t *buf, size_t len, uint8_t id, double value, bool va
         if (!(r >= lo && r <= hi)) {
             return 0;
         }
-        raw = (uint32_t)(int32_t)r;
+        raw = (uint32_t)(int64_t)r;
     }
     buf[0] = id;
     for (int b = 0; b < d->size; b++) {
@@ -160,4 +166,60 @@ bool rk_replay_accept(rk_replay_t *r, uint32_t counter)
     r->have = true;
     r->last = counter;
     return true;
+}
+
+// ------------------------------------------------------------------ time reply
+
+static const uint8_t k_time_ids[] = {RK_OBJ_TIMESTAMP, RK_OBJ_TZ_NOW, RK_OBJ_TZ_NEXT, RK_OBJ_TZ_AFTER};
+
+size_t rk_time_reply_make(const uint8_t key[RK_KEY_LEN], const uint8_t hub_addr[6], uint32_t node_counter,
+                          const rk_time_t *t, uint8_t *svc, size_t len, rk_ccm_fn ccm)
+{
+    uint8_t objs[16];
+    double v[] = {t->utc, t->off_min, t->next_utc, t->next_off_min};
+    bool valid[] = {true, true, t->next_utc != RK_TIME_NONE, true};
+    size_t n = 0;
+    for (int i = 0; i < 4; i++) {
+        size_t w = rk_bthome_put(objs + n, sizeof(objs) - n, k_time_ids[i], v[i], valid[i]);
+        if (!w) {
+            return 0;
+        }
+        n += w;
+    }
+    return rk_bthome_encrypt(key, hub_addr, node_counter, objs, n, svc, len, ccm);
+}
+
+int rk_time_reply_check(const uint8_t key[RK_KEY_LEN], const uint8_t hub_addr[6], const uint8_t *svc, size_t len,
+                        uint32_t expected, rk_time_t *t, rk_ccm_fn ccm)
+{
+    uint8_t objs[32];
+    size_t n = sizeof(objs);
+    uint32_t ctr;
+    int r = rk_bthome_decrypt(key, hub_addr, svc, len, objs, &n, &ctr, ccm);
+    if (r) {
+        return r;
+    }
+    rk_obj_t o[5];
+    int k = rk_bthome_parse(objs, n, o, 5);
+    if (k != 4) {
+        return k < 0 ? k : RK_E_FORMAT;
+    }
+    for (int i = 0; i < 4; i++) {
+        if (o[i].id != k_time_ids[i] || (i != 2 && !o[i].valid)) {
+            return RK_E_FORMAT;
+        }
+    }
+    if (ctr != expected) {
+        return RK_E_STALE;
+    }
+    t->utc = (uint32_t)o[0].value;
+    t->off_min = (int16_t)o[1].value;
+    t->next_utc = o[2].valid ? (uint32_t)o[2].value : RK_TIME_NONE;
+    t->next_off_min = (int16_t)o[3].value;
+    return 0;
+}
+
+int rk_time_offset_at(const rk_time_t *t, uint32_t utc)
+{
+    return (t->next_utc != RK_TIME_NONE && utc >= t->next_utc) ? t->next_off_min : t->off_min;
 }

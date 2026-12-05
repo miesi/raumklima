@@ -54,6 +54,9 @@ typedef struct {
     uint32_t adv_seen;        // BTHome service data packets (all addresses)
     uint32_t queue_full;      // packets dropped because the task was busy
     int scan_rc;              // last ble_gap_ext_disc() result
+    uint32_t replies;         // time replies sent (primary hub, protocol/README.md "Time reply")
+    uint32_t reply_errors;
+    int reply_rc;             // last error of a time reply
 } nodes_status_t;
 void nodes_get_status(nodes_status_t *out);
 

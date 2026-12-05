@@ -1,5 +1,7 @@
 // Host test for nodes_logic.c. Run: tools/test_host.sh
 #include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
 #include <string.h>
 
 #include "nodes_logic.h"
@@ -84,6 +86,32 @@ int main(void)
     CHECK(nodes_silence(10 * M) == NODES_WARN, "10 min");
     CHECK(nodes_silence(29 * M) == NODES_WARN, "29 min");
     CHECK(nodes_silence(30 * M) == NODES_ALARM, "30 min");
+
+    // bit 15 of the layout: the node wants a time reply; it is not a sensor
+    rk_obj_t wt[] = {{RK_OBJ_TEMPERATURE, 0, true, 21.0}, {RK_OBJ_HUMIDITY, 0, true, 40},
+                     {RK_OBJ_LAYOUT, 0, true, RK_LAYOUT_SHT4X | RK_LAYOUT_WANT_TIME}};
+    CHECK(nodes_wants_time(wt, 3), "wants time");
+    CHECK(nodes_metrics("bad", wt, 3, m, 8) == 2, "flag is not a position");
+    wt[2].value = RK_LAYOUT_SHT4X;
+    CHECK(!nodes_wants_time(wt, 3), "no flag");
+    CHECK(!nodes_wants_time(wt, 2), "no layout object");
+
+    // time reply data (protocol/README.md "Time reply") from the TZ rule of the hub
+    rk_time_t tt;
+    setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
+    tzset();
+    nodes_time_info(1764950400, &tt);   // 2025-12-05 16:00 UTC, winter
+    CHECK(tt.utc == 1764950400 && tt.off_min == 60 && tt.next_utc == 1774746000 && tt.next_off_min == 120,
+          "winter: off %d next %u after %d", tt.off_min, tt.next_utc, tt.next_off_min);
+    nodes_time_info(1780000000, &tt);   // 2026-05-28, summer
+    CHECK(tt.off_min == 120 && tt.next_utc == 1792890000 && tt.next_off_min == 60, "summer: off %d next %u after %d",
+          tt.off_min, tt.next_utc, tt.next_off_min);
+    nodes_time_info(1774745999, &tt);   // one second before the change
+    CHECK(tt.off_min == 60 && tt.next_utc == 1774746000, "just before: next %u", tt.next_utc);
+    setenv("TZ", "UTC0", 1);
+    tzset();
+    nodes_time_info(1764950400, &tt);
+    CHECK(tt.off_min == 0 && tt.next_utc == RK_TIME_NONE, "UTC: off %d next %u", tt.off_min, tt.next_utc);
 
     printf("%s (%d failures)\n", fails ? "FAILED" : "all tests passed", fails);
     return fails ? 1 : 0;
