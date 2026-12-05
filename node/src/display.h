@@ -1,5 +1,5 @@
 #pragma once
-// Sharp memory display, 168 x 144 (README "Display").
+// Sharp memory display, 144 x 168 (README "Display").
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -28,3 +28,5 @@ int display_start(bool seconds);
 void display_set_seconds(bool seconds);
 // new values: copied, the display shows them at once
 void display_update(const disp_data_t *d);
+// stop or restart the redraw (src/lcdtest.c)
+void display_hold(bool hold);

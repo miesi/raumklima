@@ -33,14 +33,17 @@ LOG_MODULE_REGISTER(rk, LOG_LEVEL_INF);
 #define LISTEN_MS 1500         // protocol/README.md "Time reply": scan at most 1.5 s
 #define LISTEN_MORE_MS 300     // after a good reply: a second hub replies at the same time
 
-static const struct device *const w1 = DEVICE_DT_GET(DT_NODELABEL(w1_bus));
+// 1-Wire master: DS2484 or DS2482-100 on i2c22 or i2c30, the first ready one (set at start)
+static const struct device *const w1_cand[] = {DEVICE_DT_GET(DT_NODELABEL(w1_bus)),
+                                               DEVICE_DT_GET(DT_NODELABEL(w1_bus_b))};
+static const struct device *w1;
 
 // Air sensors in the order of protocol/README.md: SHT4x, BME280, BME680. A sensor that is in
 // the devicetree but not ready at start (or fails its first measurement) is not in the layout.
 typedef struct {
     const char *name;
     const struct device *dev;   // set at start: the first ready of cand[]
-    const struct device *cand[2];
+    const struct device *cand[4];   // i2c22 0x76/0x77, then i2c30
     uint16_t bit;           // RK_LAYOUT_*
     bool has_press;
     bool used;              // in the layout (ready at start)
@@ -51,9 +54,11 @@ typedef struct {
 #define AIR_DEV(label) COND_CODE_1(DT_NODE_EXISTS(DT_NODELABEL(label)), (DEVICE_DT_GET(DT_NODELABEL(label))), (NULL))
 
 static air_t air[] = {
-    {"sht45", NULL, {AIR_DEV(sht45), NULL}, RK_LAYOUT_SHT4X, false},
-    {"bme280", NULL, {AIR_DEV(bme280_76), AIR_DEV(bme280_77)}, RK_LAYOUT_BME280, true},
-    {"bme680", NULL, {AIR_DEV(bme680_76), AIR_DEV(bme680_77)}, RK_LAYOUT_BME680, true},
+    {"sht45", NULL, {AIR_DEV(sht45), AIR_DEV(sht45_b)}, RK_LAYOUT_SHT4X, false},
+    {"bme280", NULL, {AIR_DEV(bme280_76), AIR_DEV(bme280_77), AIR_DEV(bme280_76b), AIR_DEV(bme280_77b)},
+     RK_LAYOUT_BME280, true},
+    {"bme680", NULL, {AIR_DEV(bme680_76), AIR_DEV(bme680_77), AIR_DEV(bme680_76b), AIR_DEV(bme680_77b)},
+     RK_LAYOUT_BME680, true},
 };
 #define N_AIR ARRAY_SIZE(air)
 
@@ -89,6 +94,24 @@ typedef struct {
 } reply_msg_t;
 K_MSGQ_DEFINE(reply_q, sizeof(reply_msg_t), 4, 4);
 static uint32_t replies_ok, replies_bad;
+// bus of a device: the devicetree names are the same on both buses
+static const char *bus_of(const struct device *d)
+{
+    return d == w1_cand[1] ? "i2c30" : "i2c22";
+}
+
+static const char *air_bus(const air_t *a)
+{
+    // cand[0..1] (sht45: cand[0]) are on i2c22, the others on i2c30
+    size_t first_b = a->has_press ? 2 : 1;
+    for (size_t c = first_b; c < ARRAY_SIZE(a->cand); c++) {
+        if (a->dev && a->dev == a->cand[c]) {
+            return "i2c30";
+        }
+    }
+    return "i2c22";
+}
+
 // ------------------------------------------------------------------ settings ("rk/...")
 
 static int set_cb(const char *name, size_t len, settings_read_cb read_cb, void *arg)
@@ -145,7 +168,7 @@ static void measure(void)
     for (size_t i = 0; i < N_AIR; i++) {
         read_air(&air[i]);
     }
-    if (device_is_ready(w1)) {
+    if (w1) {
         ow_measure(w1, &ow);   // the sensors found at start: fixed positions
     }
     if (cfg.battery) {
@@ -542,13 +565,15 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
         } else if (!air[i].ok) {
             shell_print(sh, "%-9s no value", air[i].name);
         } else if (air[i].has_press) {
-            shell_print(sh, "%-9s %.2f C  %.2f %%  %.2f hPa  (%s)", air[i].name, (double)air[i].t, (double)air[i].rh,
-                        (double)air[i].p_hpa, air[i].dev->name);
+            shell_print(sh, "%-9s %.2f C  %.2f %%  %.2f hPa  (%s %s)", air[i].name, (double)air[i].t,
+                        (double)air[i].rh, (double)air[i].p_hpa, air_bus(&air[i]), air[i].dev->name);
         } else {
-            shell_print(sh, "%-9s %.2f C  %.2f %%", air[i].name, (double)air[i].t, (double)air[i].rh);
+            shell_print(sh, "%-9s %.2f C  %.2f %%  (%s)", air[i].name, (double)air[i].t, (double)air[i].rh,
+                        air_bus(&air[i]));
         }
     }
-    shell_print(sh, "ds18b20   %d in the layout, %d on the bus", ow_used, ow.found_total);
+    shell_print(sh, "ds18b20   %d in the layout, %d on the bus (1-Wire master: %s)", ow_used, ow.found_total,
+                w1 ? bus_of(w1) : "none");
     for (int i = 0; i < ow.n; i++) {
         if (ow.valid[i]) {
             shell_print(sh, "  ow%d %016llx  %.2f C", i + 1, ow.rom[i], (double)ow.temp_c[i]);
@@ -566,17 +591,17 @@ static int cmd_selftest(const struct shell *sh, size_t argc, char **argv)
     return r;
 }
 
-SHELL_STATIC_SUBCMD_SET_CREATE(rk_cmds,
-    SHELL_CMD_ARG(status, NULL, "address, key, counter, sensors", cmd_status, 1, 0),
-    SHELL_CMD_ARG(key, NULL, "<32 hex characters> key from 'node add' on the hub", cmd_key, 2, 0),
-    SHELL_CMD_ARG(interval, NULL, "<30..3600> measurement interval in s", cmd_interval, 2, 0),
-    SHELL_CMD_ARG(send, NULL, "measure and send now", cmd_send, 1, 0),
-    SHELL_CMD_ARG(selftest, NULL, "AES-CCM against the BTHome example", cmd_selftest, 1, 0),
-    SHELL_CMD_ARG(display, NULL, "on|off  display and time reply (restart)", cmd_display, 2, 0),
-    SHELL_CMD_ARG(battery, NULL, "on|off  battery measurement (restart)", cmd_battery, 2, 0),
-    SHELL_CMD_ARG(seconds, NULL, "on|off  display each second", cmd_seconds, 2, 0),
-    SHELL_CMD_ARG(capacity, NULL, "<mAh>  capacity of the cell (printed on it)", cmd_capacity, 2, 0),
-    SHELL_SUBCMD_SET_END);
+// "rk" subcommands: a dynamic set, thus src/lcdtest.c can add its command
+SHELL_SUBCMD_SET_CREATE(rk_cmds, (rk));
+SHELL_SUBCMD_ADD((rk), status, NULL, "address, key, counter, sensors", cmd_status, 1, 0);
+SHELL_SUBCMD_ADD((rk), key, NULL, "<32 hex characters> key from 'node add' on the hub", cmd_key, 2, 0);
+SHELL_SUBCMD_ADD((rk), interval, NULL, "<30..3600> measurement interval in s", cmd_interval, 2, 0);
+SHELL_SUBCMD_ADD((rk), send, NULL, "measure and send now", cmd_send, 1, 0);
+SHELL_SUBCMD_ADD((rk), selftest, NULL, "AES-CCM against the BTHome example", cmd_selftest, 1, 0);
+SHELL_SUBCMD_ADD((rk), display, NULL, "on|off  display and time reply (restart)", cmd_display, 2, 0);
+SHELL_SUBCMD_ADD((rk), battery, NULL, "on|off  battery measurement (restart)", cmd_battery, 2, 0);
+SHELL_SUBCMD_ADD((rk), seconds, NULL, "on|off  display each second", cmd_seconds, 2, 0);
+SHELL_SUBCMD_ADD((rk), capacity, NULL, "<mAh>  capacity of the cell (printed on it)", cmd_capacity, 2, 0);
 SHELL_CMD_REGISTER(rk, &rk_cmds, "raumklima node", NULL);
 
 // ------------------------------------------------------------------ main
@@ -602,7 +627,7 @@ int main(void)
     LOG_INF("event=start selftest=%d key=%s counter=%u interval_s=%u", rk_selftest(rk_ccm_psa),
             cfg.have_key ? "set" : "missing", cfg.counter, cfg.interval_s);
     for (size_t i = 0; i < N_AIR; i++) {
-        for (int c = 0; c < 2 && !air[i].dev; c++) {
+        for (size_t c = 0; c < ARRAY_SIZE(air[i].cand) && !air[i].dev; c++) {
             // ready AND a first measurement: device_is_ready() alone is not enough - the Zephyr
             // BME680 driver was "ready" at 0x76 with a BME280 there (2026-12-05)
             if (air[i].cand[c] && device_is_ready(air[i].cand[c]) && sensor_sample_fetch(air[i].cand[c]) == 0) {
@@ -611,12 +636,17 @@ int main(void)
         }
         air[i].used = air[i].dev != NULL;
     }
-    if (device_is_ready(w1)) {
+    for (size_t c = 0; c < ARRAY_SIZE(w1_cand) && !w1; c++) {
+        if (device_is_ready(w1_cand[c])) {
+            w1 = w1_cand[c];
+        }
+    }
+    if (w1) {
         ow_search(w1, &ow);   // the layout gets the DS18B20 that are there at start
         ow_used = ow.n;
     }
-    LOG_INF("event=devices sht45=%d bme280=%d bme680=%d ds2484=%d ds18b20=%d layout=0x%04x", air[0].used,
-            air[1].used, air[2].used, device_is_ready(w1), ow_used, layout());
+    LOG_INF("event=devices sht45=%d bme280=%d bme680=%d w1=%s ds18b20=%d layout=0x%04x", air[0].used,
+            air[1].used, air[2].used, w1 ? w1->name : "none", ow_used, layout());
     if (cfg.battery && battery_init() != 0) {
         cfg.battery = 0;   // no reading: not in the layout
     }

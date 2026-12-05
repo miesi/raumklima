@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <time.h>
 
+#include "fb.h"
 #include "nodelogic.h"
 
 static int fails;
@@ -54,6 +55,28 @@ int main(void)
     CHECK(nl_utc_now(1774745000, 5000, 65499) == 1774745060 && nl_utc_now(1774745000, 5000, 65500) == 1774745061,
           "half second");
     CHECK(nl_utc_ms(1774745000, 5000, 65000) == 1774745060500LL, "ms");
+
+    // framebuffer: LSB = left pixel, 1 = white (ls0xx format)
+    uint8_t buf[16 / 8 * 4];
+    fb_t f = {buf, 16, 4};
+    fb_clear(&f);
+    CHECK(buf[0] == 0xFF && buf[7] == 0xFF, "clear white");
+    fb_px(&f, 0, 0, true);
+    fb_px(&f, 9, 1, true);
+    CHECK(buf[0] == 0xFE && buf[3] == 0xFD, "pixels %02x %02x", buf[0], buf[3]);
+    fb_px(&f, 16, 0, true);   // outside
+    fb_px(&f, -1, 0, true);
+    CHECK(buf[1] == 0xFF, "outside");
+    // font 2x8 "MONO_VPACKED": column 0 = top pixel only, column 1 = pixel 7 only
+    static uint8_t font_data[95 * 2];
+    font_data[('A' - 32) * 2 + 0] = 0x01;
+    font_data[('A' - 32) * 2 + 1] = 0x80;
+    uint8_t b2[8 / 8 * 8];
+    fb_t g = {b2, 8, 8};
+    fb_font_t ft = {font_data, 2, 8};
+    fb_clear(&g);
+    CHECK(fb_text(&g, &ft, 1, 0, "A") == 3, "end x");
+    CHECK(fb_get(&g, 1, 0) && fb_get(&g, 2, 7) && !fb_get(&g, 1, 7) && !fb_get(&g, 2, 0), "glyph pixels");
 
     printf("%s (%d failures)\n", fails ? "FAILED" : "all tests passed", fails);
     return fails ? 1 : 0;

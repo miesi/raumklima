@@ -63,12 +63,64 @@
 		reg = <0>;
 		/* spi00 runs from 128 MHz with an even divisor of 4..126 (VERIFIED: nrfx
 		 * nrf54l15_application_peripherals.h, nrfx_spim.c): 1 MHz gives -EINVAL.
-		 * 128 MHz / 120 = 1.067 MHz. ASSUMPTION: in the limit of the LS013B7DH05.
+		 * 128 MHz / 126 = 1.016 MHz, the lowest clock of spi00.
 		 */
-		spi-max-frequency = <1066666>;
-		width = <168>;
-		height = <144>;
+		spi-max-frequency = <1015873>;
+		/* CS setup and hold: ASSUMPTION 3 us / 1 us (LS013B7DH03 datasheet, from memory).
+		 * Without them (0) the display showed changing dots only (2026-12-05).
+		 */
+		spi-cs-setup-delay-ns = <6000>;
+		spi-cs-hold-delay-ns = <6000>;
+		/* LS013B7DH05: 144 wide, 168 lines (portrait). 168 x 144 gave random dots for text,
+		 * but correct stripes (rows of equal bytes), 2026-12-05.
+		 * ASSUMPTION: Adafruit example Adafruit_SharpMem(..., 144, 168).
+		 */
+		width = <144>;
+		height = <168>;
 		extcomin-gpios = <&gpio1 6 GPIO_ACTIVE_HIGH>;   /* D2; EXTMODE is on 3V3 */
 		extcomin-frequency = <1>;            /* Hz: VCOM toggle by the driver thread */
+	};
+};
+
+/* Second sensor bus: i2c30 on D12 (SDA, P0.04) and D11 (SCL, P0.03), pads on the back of the
+ * XIAO (VERIFIED: xiao_nrf54l15-pinctrl.dtsi, seeed_xiao_connector.dtsi). The board has it on
+ * for the IMU of the Sense version (0x6a). Node 2 "bad" has a DS2482-100 here (2026-12-05).
+ * The same sensors as on i2c22: each node uses the first ready one (src/main.c).
+ */
+&i2c30 {
+	clock-frequency = <I2C_BITRATE_STANDARD>;
+
+	sht45_b: sht4x@44 {
+		compatible = "sensirion,sht4x";
+		reg = <0x44>;
+		repeatability = <2>;
+	};
+
+	bme280_76b: bme280@76 {
+		compatible = "bosch,bme280";
+		reg = <0x76>;
+	};
+
+	bme280_77b: bme280@77 {
+		compatible = "bosch,bme280";
+		reg = <0x77>;
+	};
+
+	bme680_76b: bme680@76 {
+		compatible = "bosch,bme680";
+		reg = <0x76>;
+	};
+
+	bme680_77b: bme680@77 {
+		compatible = "bosch,bme680";
+		reg = <0x77>;
+	};
+
+	/* DS2482-100: same commands as the DS2484 for this driver (DRST, WCFG, 1-Wire commands;
+	 * no ADJP). VERIFIED: zephyr/drivers/w1/w1_ds2484.c, w1_ds2482_84_common.h.
+	 */
+	w1_bus_b: ds2484@18 {
+		compatible = "maxim,ds2484";
+		reg = <0x18>;
 	};
 };

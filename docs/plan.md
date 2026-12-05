@@ -33,7 +33,8 @@ Thomas, 2026-11-25 and 2026-11-26:
   continues to show the time for 24 h. After that, it shows only the sensor values.
 - Operation of a node without a pairing: optional.
 - Seconds on the node display: configurable, for the measurement of the power consumption.
-- Indoor display: Sharp Memory Display breakout 1.3 inch, 168 x 144 pixels, monochrome. The
+- Indoor display: Sharp Memory Display breakout 1.3 inch, 144 x 168 pixels (sold as
+  "168 x 144"), monochrome. The
   node has no buttons.
 - Node firmware update: with a cable only.
 - Registry: a console command writes the configuration to a dump and reads it back. Each hub
@@ -239,7 +240,8 @@ Each step has a result that Thomas can see.
    (`protocol/README.md`, "Time reply"), node 2 with display and battery (`node/README.md`).
    VERIFIED: the node receives the reply 57 ms to 196 ms after its first packet; time error
    +-0.5 s against the Mac clock. Node 2 is `bad`. All nodes have one firmware (Thomas,
-   2026-12-05). Open: the display of `bad` shows nothing, and its I2C bus does not answer.
+   2026-12-05). The display of `bad` shows time, date, battery and values (VERIFIED by Thomas
+   2026-12-05).
 8. Indoor node complete: DS2484, Chirp, TMAG5273, LiPo, fuel gauge.
 9. Outdoor node, measurement of the power consumption, calculation of the battery life.
 
