@@ -501,6 +501,24 @@ Design, facts and test results: `../../docs/plan.md`, section "KNX". In the hub:
   (`<name>`, `<name>_bme280`, `<name>_bme680`, `<name>_ow1`...). Host test in
   `components/nodes/test`.
 - `node window <10..100>`: scan window in % (RAM only) for the loss test.
+- Sensor removed from a node (Thomas, 2026-12-16): before, the values of a removed sensor
+  stayed on the node page ("(old)") until a restart of the hub. `metrics` does not delete a
+  key; it gives the slot of a stale key to a new key only when the table is full (VERIFIED:
+  `metrics.h`). Now:
+  - For each node, the hub keeps the keys of its metrics (at most `NODES_KEYS_MAX` = 16) and
+    counts the accepted packets without each key in sequence.
+  - A key that is not in 5 accepted packets in sequence (`NODES_DROP_AFTER`) is deleted with
+    `metrics_remove()`. It goes from the node page and from Carbon. Log: `event=metric_removed`.
+  - Not counted: repeats of a packet, refused packets (MIC, old counter), packets with a
+    layout error. RSSI and counter are not in the list (each packet has them).
+  - A value with "no value" in the packet gives no metric (protocol/README.md); after 5 such
+    packets the key is also deleted. It comes back with the next valid value.
+  - After a restart of the hub, the list is empty: keys of removed sensors that the hub did not
+    receive since the restart are not in `metrics`.
+  - Host test: `nodes_keys_update()` in `components/nodes/test/test_nodes_logic.c`.
+  - Test 2026-12-16 (VERIFIED): `bad` (BME680, battery), 7 packets in 400 s, no key deleted;
+    internal heap free 31.6 kB as before (`s_nodes` is in PSRAM now). Not tested on the
+    hardware yet: the deletion itself (pull a sensor of a node for more than 5 packets).
 
 ### Carbon `event=late` (2026-12-05)
 
@@ -535,6 +553,57 @@ Design, facts and test results: `../../docs/plan.md`, section "KNX". In the hub:
 - `node scan` shows the replies and the errors.
 - Test 2026-12-05 (VERIFIED): 3 replies, 0 errors in the first 100 s. Node 2 gets the time
   (next change 1806195600 = 2027-03-28 01:00 UTC, correct for CET).
+
+### Detail pages as tables (Thomas, 2026-12-16)
+
+Why: the detail pages used text columns with spaces. The font (DejaVu Sans) is proportional,
+thus the columns were not aligned (VERIFIED: `components/ui/ui.c`, `font_dejavu_18`).
+
+Spec:
+
+- All detail pages (network, time, sensors, nodes, KNX, system) are tables. The overview page
+  does not change.
+- Each page has 2 table columns (x = 14 and x = 410), each with at most 10 rows.
+- The page code and the `detail()` function of a driver write text. One line is one row,
+  `\t` separates the cells, `\f` starts the right table column:
+  - `name\tnumber\tunit`: a measured value. The number is aligned at the decimal point in
+    the table column. The unit comes after the number. The unit cell can have more text, for
+    example `ppm (estimate)`.
+  - `name\ttext`: a string (MAC, address, counter, state). The text is aligned left.
+  - A line without `\t`: text across the full table column (explanations).
+- The value cells of a table column start at one x position: the widest name + 12 px.
+- A number without a decimal point is aligned as if the point is after its last digit.
+- Values from `metrics` get their unit from the key suffix (`components/ui/ui_table.c`):
+
+| Suffix | Unit | Decimals |
+|---|---|---|
+| `_c` | degree C | 2 |
+| `_pct` | % | 1 |
+| `_hpa` | hPa | 1 |
+| `_ppm` | ppm | 0 |
+| `_ppb` | ppb | 0 |
+| `_v` | V | 2 |
+| `_ohm` | kOhm (value / 1000) | 1 |
+| `_lx` | lx | 0 |
+| `_s`, `_ms` | s, ms | 0 |
+| other | none | 2 |
+
+- The name of a metric is the key without the instance and without the unit suffix; `_` and
+  `.` become spaces (`ow1.temperature_c` = `ow1 temperature`).
+- If a table column has more than 10 rows, row 10 shows `...` and the remaining rows are not
+  shown.
+- A state metric (counter, accuracy, status, setting) without a unit is a string: no
+  decimals, aligned left.
+- A cell does not go into the next table column: the display cuts the text at the column
+  border.
+- Host test: `components/ui/test/test_ui_table.c` (row split, positions, units).
+- `screen key up|down|exit` on the console does the same as the key on the board. With
+  `screen 1`, an agent can examine each page without the board.
+- Test 2026-12-16 (VERIFIED, `screen 1` of all 10 pages, converted to PNG): network, time,
+  BME690, SHT4x, SCD41, DS2484, node `balkon` (no packet: RSSI "-"), node `bad` (battery
+  63.0 %, 3.89 V, BME280), system. The numbers are aligned at the decimal point, the strings
+  start at the same x. One dump had pixels of the overview clock on the network page; the
+  next dump did not. ASSUMPTION: `screen` read the frame while the UI task copied it.
 
 ### Next hub tasks
 

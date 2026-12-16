@@ -853,12 +853,25 @@ static int cmd_sensor_show(int argc, char **argv)
         printf("%s (%s at bus %d 0x%02x): %s\n", si[i].name, si[i].model, si[i].bus + 1, si[i].addr, si[i].info);
         char *buf = malloc(1024);
         if (buf && sensors_detail(i, buf, 1024)) {
+            // table text of the display (ui_table.h): name padded to 13 characters, number and
+            // unit with one space; the 2 table columns one after the other
+            int cell = 0, col = 0;
             for (char *p = buf; *p; p++) {
-                if (*p == '\f') {
-                    *p = '\n';   // columns on the display, one after the other here
+                if (*p == '\f' || *p == '\n') {
+                    putchar('\n');
+                    cell = col = 0;
+                } else if (*p == '\t') {
+                    cell++;
+                    for (int k = cell == 1 ? col : 12; k < 12; k++) {
+                        putchar(' ');
+                    }
+                    putchar(' ');
+                } else {
+                    putchar(*p);
+                    col++;
                 }
             }
-            printf("%s\n", buf);
+            putchar('\n');
         }
         free(buf);
     }

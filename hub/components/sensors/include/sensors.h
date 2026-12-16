@@ -54,7 +54,8 @@ void sensors_reschedule(void);
 // Help text: every supported sensor type with its cadence and why, or "once per interval".
 void sensors_cadence_help(char *buf, size_t len);
 
-// Driver detail text for sensor idx (as listed); false if the driver has none.
+// Driver detail text for sensor idx (as listed); false if the driver has none. Format: the
+// table text of components/ui/ui_table.h, "\f" starts the right table column.
 bool sensors_detail(int idx, char *buf, size_t len);
 
 // Problems to show on the display, e.g. "9 1-Wire devices, max 8". Empty string = none.

@@ -282,9 +282,9 @@ static bool get(sensor_inst_t *s, const char *q, float *v)
 static const char *accuracy_text(int a)
 {
     switch (a) {
-    case 0: return "run-in, not reliable yet";
+    case 0: return "run-in";
     case 1: return "low";
-    case 2: return "medium, self-calibrating";
+    case 2: return "medium";
     case 3: return "high";
     default: return "?";
     }
@@ -297,39 +297,40 @@ void bme_bsec_detail(sensor_inst_t *s, const bme_bsec_t *b, char *buf, size_t le
 #define ADD(...) o += snprintf(buf + o, o < len ? len - o : 0, __VA_ARGS__)
     get(s, "iaq_accuracy", &acc);
     if (get(s, "iaq", &v)) {
-        ADD("IAQ          %.0f\n", v);
-        ADD("Accuracy     %.0f of 3: %s\n", acc, accuracy_text((int)acc));
+        ADD("IAQ\t%.0f\t\n", v);
+        ADD("Accuracy\t%.0f of 3: %s\n", acc, accuracy_text((int)acc));
     }
     if (get(s, "static_iaq", &v)) {
-        ADD("Static IAQ   %.0f\n", v);
+        ADD("Static IAQ\t%.0f\t\n", v);
     }
     if (get(s, "co2eq_ppm", &v)) {
-        ADD("CO2 equiv.   %.0f ppm (estimate)\n", v);
+        ADD("CO2 equiv.\t%.0f\tppm (estimate)\n", v);
     }
     if (get(s, "tvoc_ppb", &v)) {
-        ADD("TVOC equiv.  %.0f ppb\n", v);
+        ADD("TVOC equiv.\t%.0f\tppb\n", v);
     }
     if (get(s, "bvoc_ppm", &v)) {
-        ADD("bVOC equiv.  %.2f ppm\n", v);
+        ADD("bVOC equiv.\t%.2f\tppm\n", v);
     }
     if (get(s, "gas_ohm", &v)) {
-        ADD("Gas          %.1f kOhm\n", v / 1000.0f);
+        ADD("Gas\t%.1f\tkOhm\n", v / 1000.0f);
     }
+    if (get(s, "temperature_c", &v)) {
+        ADD("Temperature\t%.1f\t\xc2\xb0" "C\n", v);
+    }
+    if (get(s, "humidity_pct", &v)) {
+        ADD("Humidity\t%.0f\t%%\n", v);
+    }
+    if (get(s, "pressure_hpa", &v)) {
+        ADD("Pressure\t%.0f\thPa", v);
+    }
+    // Bosch BSEC Integration Guide (BSEC 3.3, AN011): IAQ p. 31, accuracy p. 10 and 51
+    // right table column: stabilization, then the explanation (10 rows)
     float st = -1, ri = -1;
     get(s, "stab_status", &st);
     get(s, "runin_status", &ri);
-    ADD("Stabilized   %s, run-in %s\n", st > 0.5f ? "yes" : "no", ri > 0.5f ? "done" : "ongoing");
-    if (get(s, "temperature_c", &v)) {
-        ADD("Temperature  %.1f \xc2\xb0" "C\n", v);
-    }
-    if (get(s, "humidity_pct", &v)) {
-        ADD("Humidity     %.0f %%\n", v);
-    }
-    if (get(s, "pressure_hpa", &v)) {
-        ADD("Pressure     %.0f hPa", v);
-    }
-    // Bosch BSEC Integration Guide (BSEC 3.3, AN011): IAQ p. 31, accuracy p. 10 and 51
-    ADD("\fIAQ 0..500, lower is better\n"
+    ADD("\fStabilized\t%s, run-in %s\n", st > 0.5f ? "yes" : "no", ri > 0.5f ? "done" : "ongoing");
+    ADD("IAQ 0..500, lower is better\n"
         "50 = typical good air\n"
         "200 = typical polluted air\n"
         "relative: learns the last ~4 days\n"

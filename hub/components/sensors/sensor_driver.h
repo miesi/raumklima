@@ -37,7 +37,7 @@ typedef struct {
     // timed part (1-Wire search)
     void (*after_cycle)(sensor_inst_t *s);
     void (*save_state)(sensor_inst_t *s);    // optional
-    // optional: multi-line text for the display/console detail page (e.g. one line per 1-Wire probe)
+    // optional: detail page text, table format of components/ui/ui_table.h ("\f" = right column)
     void (*detail)(sensor_inst_t *s, char *buf, size_t len);
 } sensor_driver_t;
 

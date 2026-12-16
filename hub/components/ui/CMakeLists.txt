@@ -1,4 +1,5 @@
 idf_component_register(SRCS "ui.c"
+                            "ui_table.c"
                             "fonts/font_dejavu_14.c"
                             "fonts/font_dejavu_18.c"
                             "fonts/font_dejavu_bold_24.c"

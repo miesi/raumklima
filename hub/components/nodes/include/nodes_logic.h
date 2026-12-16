@@ -29,6 +29,26 @@ typedef struct {
 // Without a layout object: SHT4x, and the other temperatures are DS18B20 (first node firmware).
 int nodes_metrics(const char *name, const rk_obj_t *o, int n, nodes_metric_t *out, int max);
 
+// Keys of the metrics of one node (hub docs/plan.md, "Sensor removed from a node").
+#define NODES_KEYS_MAX 16
+#define NODES_DROP_AFTER 5   // accepted packets in sequence without a key: the key is deleted
+
+typedef struct {
+    char key[48];
+    uint8_t missing;   // accepted packets in sequence without this key
+} nodes_key_t;
+
+typedef struct {
+    nodes_key_t k[NODES_KEYS_MAX];
+    int n;
+} nodes_keys_t;
+
+// One accepted packet with the metrics m[0..nm). A new key goes into the list (a full list does
+// not keep it: such a key is never deleted). A key of the list that is not in m counts one
+// packet more. After NODES_DROP_AFTER packets it leaves the list and goes into drop. Returns the
+// number of keys in drop (at most max_drop; the others stay in the list for the next packet).
+int nodes_keys_update(nodes_keys_t *ks, const nodes_metric_t *m, int nm, char (*drop)[48], int max_drop);
+
 bool nodes_name_ok(const char *name);
 bool nodes_addr_parse(const char *s, uint8_t addr[6]);   // "C4:3F:1A:00:02:FE"
 void nodes_addr_format(const uint8_t addr[6], char *buf, size_t len);

@@ -12,3 +12,6 @@ cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -Icomponents/nodes/inclu
    components/nodes/nodes_logic.c components/nodes/test/test_nodes_logic.c -o "$out/test_nodes_logic"
 "$out/test_nodes_logic"
 ../protocol/test.sh
+cc -std=c11 -Wall -Wextra -Werror -O1 -Icomponents/ui \
+   components/ui/ui_table.c components/ui/test/test_ui_table.c -o "$out/test_ui_table"
+"$out/test_ui_table"

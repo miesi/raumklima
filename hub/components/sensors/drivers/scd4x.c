@@ -957,53 +957,53 @@ static void detail(sensor_inst_t *s, char *buf, size_t len)
     char key[METRIC_KEY_LEN];
     snprintf(key, sizeof(key), "%s.co2_ppm", s->name);
     if (metrics_get(key, &m)) {
-        ADD("CO2          %.0f ppm\n", m.value);
+        ADD("CO2\t%.0f\tppm\n", m.value);
     } else if (snprintf(key, sizeof(key), "%s.co2_raw_ppm", s->name), metrics_get(key, &m)) {
-        ADD("CO2          %.0f ppm IMPLAUSIBLE\n", m.value);
+        ADD("CO2\t%.0f\tppm IMPLAUSIBLE\n", m.value);
     }
     // own temperature and humidity: measured inside the housing, not shown on the overview
     snprintf(key, sizeof(key), "%s.temperature_c", s->name);
     if (metrics_get(key, &m)) {
-        ADD("Temperature  %.1f \xc2\xb0" "C (internal)\n", m.value);
+        ADD("Temperature\t%.1f\t\xc2\xb0" "C (internal)\n", m.value);
     }
     snprintf(key, sizeof(key), "%s.humidity_pct", s->name);
     if (metrics_get(key, &m)) {
-        ADD("Humidity     %.0f %% (internal)\n", m.value);
+        ADD("Humidity\t%.0f\t%% (internal)\n", m.value);
     }
     if (isnan(s_c.offset_c)) {
         // no own value: the sensor uses its EEPROM value, 4.00 C from the factory (datasheet)
         if (isnan(s_c.eeprom_offset_c)) {
-            ADD("T offset     sensor value, not adjusted\n");
+            ADD("T offset\tsensor value, not adjusted\n");
         } else {
-            ADD("T offset     %.2f \xc2\xb0" "C (%s, not adjusted)\n", s_c.eeprom_offset_c,
+            ADD("T offset\t%.2f\t\xc2\xb0" "C (%s, not adjusted)\n", s_c.eeprom_offset_c,
                 fabsf(s_c.eeprom_offset_c - 4.0f) < 0.005f ? "factory" : "sensor EEPROM");
         }
     } else {
-        ADD("T offset     %.2f \xc2\xb0" "C\n", s_c.offset_c);
+        ADD("T offset\t%.2f\t\xc2\xb0" "C\n", s_c.offset_c);
     }
     if (s_c.diff_n) {
-        ADD("T - SHT4x    %+.2f \xc2\xb0" "C\n", s_c.diff_sum / s_c.diff_n);
+        ADD("T - SHT4x\t%+.2f\t\xc2\xb0" "C\n", s_c.diff_sum / s_c.diff_n);
     }
-    ADD("Pressure     %u hPa (compensation)\n", s_c.pressure_hpa);
-    ADD("Outdoor CO2  %u ppm, ASC target %s\n", s_c.outdoor_ppm, s_c.asc_target_ok ? "set" : "FAILED");
+    ADD("Pressure\t%u\thPa (compensation)\n", s_c.pressure_hpa);
+    ADD("Outdoor CO2\t%u\tppm, ASC target %s\n", s_c.outdoor_ppm, s_c.asc_target_ok ? "set" : "FAILED");
     if (s_c.frc_utc) {
         char d[24];
         struct tm tm;
         time_t t = s_c.frc_utc;
         gmtime_r(&t, &tm);
         strftime(d, sizeof(d), "%Y-%m-%d %H:%M", &tm);
-        ADD("Calibrated   %s, %u ppm, %+d\n", d, s_c.frc_target, s_c.frc_correction);
+        ADD("Calibrated\t%s, %u ppm, %+d\n", d, s_c.frc_target, s_c.frc_correction);
     } else {
-        ADD("Calibrated   never (FRC)\n");
+        ADD("Calibrated\tnever (FRC)\n");
     }
     time_t now = utc_now();
     if (now && s_c.fresh_utc) {
-        ADD("Fresh air    %lld h ago (< %d ppm)\n", (long long)((now - s_c.fresh_utc) / 3600), FRESH_PPM);
+        ADD("Fresh air\t%lld\th ago (< %d ppm)\n", (long long)((now - s_c.fresh_utc) / 3600), FRESH_PPM);
     }
     // right column: what the SCD41 needs to work
     bool sht, p;
     companions(&sht, &p);
-    ADD("\fNeeds\n  SHT4x   %s (T offset reference)\n  BME6xx  %s (pressure)\n\n%s\nreads ok %lu, errors %lu",
+    ADD("\fNeeds\n  SHT4x\t%s (T offset reference)\n  BME6xx\t%s (pressure)\n\n%s\nReads ok\t%lu\nErrors\t%lu",
              sht ? "ok" : "MISSING", p ? "ok" : "MISSING", s->info, (unsigned long)s->ok_count,
              (unsigned long)s->err_count);
 }

@@ -97,6 +97,22 @@ static void publish(const char *key, float value, bool state)
     xSemaphoreGive(s_lock);
 }
 
+bool metrics_remove(const char *key)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    int i;
+    for (i = 0; i < s_n && strcmp(s_m[i].key, key) != 0; i++) {
+    }
+    bool found = i < s_n;
+    if (found) {
+        memmove(&s_m[i], &s_m[i + 1], (size_t)(s_n - i - 1) * sizeof(s_m[0]));
+        memmove(&s_acc[i], &s_acc[i + 1], (size_t)(s_n - i - 1) * sizeof(s_acc[0]));
+        s_n--;
+    }
+    xSemaphoreGive(s_lock);
+    return found;
+}
+
 void metrics_publish(const char *key, float value)
 {
     publish(key, value, false);

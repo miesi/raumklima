@@ -49,6 +49,9 @@ void metrics_init(void);
 void metrics_publish(const char *key, float value);         // gauge: averaged per window
 void metrics_publish_state(const char *key, float value);   // state: last value only
 
+// Deletes a key (a sensor that a node does not send any more). False if it is not there.
+bool metrics_remove(const char *key);
+
 // True if a new key was dropped in the last stale period; key = the last one dropped.
 bool metrics_overflow(char *key, size_t len);
 

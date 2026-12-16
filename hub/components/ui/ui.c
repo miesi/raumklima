@@ -40,6 +40,7 @@
 #include "knx_proto.h"
 #include "lvgl.h"
 #include "metrics.h"
+#include "ui_table.h"
 #include "netmgr.h"
 #include "sched.h"
 #include "sensors.h"
@@ -109,7 +110,13 @@ static lv_obj_t *s_tile_cap[6], *s_tile_val[6];
 static lv_obj_t *s_uptime, *s_warn, *s_pageno;
 static lv_obj_t *s_ow_cap[OW_MAX_DEVICES], *s_ow_val[OW_MAX_DEVICES];
 static lv_obj_t *s_overlay, *s_ovl_text;
-static lv_obj_t *s_title, *s_col[2], *s_pageno2;
+static lv_obj_t *s_title, *s_pageno2;
+// detail pages: 2 table columns, each row with 3 labels: name, number, decimals + unit or string
+static lv_obj_t *s_cell[2][UI_TABLE_ROWS][3];
+static const int k_col_x[2] = {14, 410};
+static const int k_col_end[2] = {402, EPD_WIDTH - 2};   // text is cut here
+#define TABLE_Y 40
+
 
 static lv_obj_t *mk_label(lv_obj_t *parent, const lv_font_t *font, int x, int y)
 {
@@ -174,12 +181,20 @@ static void build_screen(void)
         s_ow_val[i] = mk_label(s_overview, &font_dejavu_bold_24, x, y + 14);
     }
 
-    // detail pages: title + two text columns
+    // detail pages: title + two table columns
     s_detail = mk_container(scr);
     s_title = mk_label(s_detail, &font_dejavu_bold_24, 14, 4);
-    s_col[0] = mk_label(s_detail, &font_dejavu_18, 14, 40);
-    s_col[1] = mk_label(s_detail, &font_dejavu_18, 410, 40);
-    s_pageno2 = mk_label(s_detail, &font_dejavu_14, 740, 254);
+    int row_h = lv_font_get_line_height(&font_dejavu_18);
+    for (int c = 0; c < 2; c++) {
+        for (int r = 0; r < UI_TABLE_ROWS; r++) {
+            for (int k = 0; k < 3; k++) {
+                s_cell[c][r][k] = mk_label(s_detail, &font_dejavu_18, k_col_x[c], TABLE_Y + r * row_h);
+            }
+            // the last cell can be long: cut at the column border, no line break
+            lv_label_set_long_mode(s_cell[c][r][2], LV_LABEL_LONG_MODE_CLIP);
+        }
+    }
+    s_pageno2 = mk_label(s_detail, &font_dejavu_14, 740, 10);   // top right: row 10 reaches y = 260
     lv_obj_set_hidden(s_detail, true);
 
     // network-down overlay, above both pages
@@ -398,22 +413,26 @@ static void update_overlay(void)
     }
 }
 
+// Detail pages: text in the table format of ui_table.h ("name\tnumber\tunit" = measured value,
+// "name\ttext" = string, a line without a tab = text across the table column).
 static void page_network(char *c0, size_t l0, char *c1, size_t l1)
 {
     netmgr_status_t n;
     netmgr_get_status(&n);
     set_text(s_title, "Network");
-    snprintf(c0, l0, "WLAN     %s\nSSID     %s\nRSSI     %d dBm\nChannel  %u\nBSSID    " MACSTR
-                     "\nMAC      " MACSTR "\nHostname %s\nReconnects %" PRIu32,
+    snprintf(c0, l0,
+             "WLAN\t%s\nSSID\t%s\nRSSI\t%d\tdBm\nChannel\t%u\nBSSID\t" MACSTR "\nMAC\t" MACSTR
+             "\nHostname\t%s\nReconnects\t%" PRIu32,
              n.associated ? "connected" : "NOT connected", n.ssid, n.associated ? n.rssi : 0, n.channel,
              MAC2STR(n.bssid), MAC2STR(n.mac), n.hostname, n.reconnects);
     c1[0] = '\0';
     if (n.has_ip4) {
-        snprintf(c1, l1, "IPv4  " IPSTR "\nMask  " IPSTR "\nGW    " IPSTR "\nDNS   " IPSTR "\n", IP2STR(&n.ip4.ip),
+        snprintf(c1, l1, "IPv4\t" IPSTR "\nMask\t" IPSTR "\nGateway\t" IPSTR "\nDNS\t" IPSTR "\n", IP2STR(&n.ip4.ip),
                  IP2STR(&n.ip4.netmask), IP2STR(&n.ip4.gw), IP2STR(&n.dns4[0]));
     } else {
-        snprintf(c1, l1, "IPv4  -\n");
+        snprintf(c1, l1, "IPv4\t-\n");
     }
+    // IPv6 addresses are too long for a value cell: text across the table column
     for (int i = 0; i < n.n_ip6 && i < 3; i++) {
         char a[48];
         netmgr_ip6_str(&n.ip6[i], a, sizeof(a));
@@ -424,17 +443,12 @@ static void page_network(char *c0, size_t l0, char *c1, size_t l1)
         netmgr_ip6_str(&n.ip6_ll, a, sizeof(a));
         snprintf(c1 + strlen(c1), l1 - strlen(c1), "%s (link-local)\n", a);
     }
-    // configured host names: resolvable? ("!" = no)
+    // configured host names: resolvable?
     netmgr_dns_result_t d[NETMGR_DNS_WATCH_MAX];
     int nd = netmgr_dns_results(d, NETMGR_DNS_WATCH_MAX);
     for (int i = 0; i < nd; i++) {
-        if (!d[i].checked) {
-            snprintf(c0 + strlen(c0), l0 - strlen(c0), "\nDNS %s %s: not checked yet", d[i].label, d[i].name);
-        } else if (d[i].ok) {
-            snprintf(c0 + strlen(c0), l0 - strlen(c0), "\nDNS %s %s ok", d[i].label, d[i].name);
-        } else {
-            snprintf(c0 + strlen(c0), l0 - strlen(c0), "\n! DNS %s %s does NOT resolve", d[i].label, d[i].name);
-        }
+        snprintf(c0 + strlen(c0), l0 - strlen(c0), "\nDNS %s\t%s %s", d[i].label, d[i].name,
+                 !d[i].checked ? "not checked yet" : (d[i].ok ? "ok" : "does NOT resolve"));
     }
 }
 
@@ -456,16 +470,16 @@ static void page_time(char *c0, size_t l0, char *c1, size_t l1)
     } else {
         strlcpy(last, "never", sizeof(last));
     }
-    snprintf(c0, l0, "Time     %s\nTZ       %s\nSynced   %s\nLast     %s\nSyncs    %" PRIu32 "\nSource   %s",
+    snprintf(c0, l0, "Time\t%s\nTZ\t%s\nSynced\t%s\nLast\t%s\nSyncs\t%" PRIu32 "\nSource\t%s",
              t.synced ? d : "not set", tz ? tz : "-", t.synced ? "yes" : "no", last, t.sync_count,
              timesync_source_name(t.source));
     c1[0] = '\0';
     for (int i = 0; i < TIMESYNC_SLOTS; i++) {
         if (t.server[i][0]) {
-            snprintf(c1 + strlen(c1), l1 - strlen(c1), "Server %d  %s\n  reach 0x%02x\n", i, t.server[i], t.reach[i]);
+            snprintf(c1 + strlen(c1), l1 - strlen(c1), "Server %d\t%s\n  reach\t0x%02x\n", i, t.server[i], t.reach[i]);
         }
     }
-    snprintf(c1 + strlen(c1), l1 - strlen(c1), "Fallback %s", TIMESYNC_FALLBACK);
+    snprintf(c1 + strlen(c1), l1 - strlen(c1), "Fallback\t%s", TIMESYNC_FALLBACK);
 }
 
 typedef struct {
@@ -475,6 +489,23 @@ typedef struct {
     int n;
 } metric_list_t;
 
+// one row "name\tnumber\tunit" for a metric, in the left table column, then in the right one
+static void add_metric_row(metric_list_t *ml, const char *quantity, const metric_t *m)
+{
+    char name[METRIC_KEY_LEN], num[24];
+    const char *unit;
+    bool value = ui_metric_format(quantity, m->value, m->state, name, sizeof(name), num, sizeof(num), &unit);
+    int col = ml->n < UI_TABLE_ROWS - 1 ? 0 : 1;
+    char *b = ml->buf[col];
+    const char *old = metrics_is_fresh(m) ? "" : " (old)";
+    if (value) {
+        snprintf(b + strlen(b), ml->len[col] - strlen(b), "%s\t%s\t%s%s\n", name, num, unit, unit[0] ? old : old + 1);
+    } else {
+        snprintf(b + strlen(b), ml->len[col] - strlen(b), "%s\t%s%s\n", name, num, old);
+    }
+    ml->n++;
+}
+
 static void add_metric(const metric_t *m, void *arg)
 {
     metric_list_t *ml = arg;
@@ -482,12 +513,7 @@ static void add_metric(const metric_t *m, void *arg)
     if (strncmp(m->key, ml->prefix, pl) != 0 || m->key[pl] != '.') {
         return;
     }
-    bool stale = !metrics_is_fresh(m);
-    int col = ml->n < 9 ? 0 : 1;
-    char *b = ml->buf[col];
-    snprintf(b + strlen(b), ml->len[col] - strlen(b), "%-18s %10.2f%s\n", m->key + pl + 1, m->value,
-             stale ? " (old)" : "");
-    ml->n++;
+    add_metric_row(ml, m->key + pl + 1, m);
 }
 
 static void page_sensor(int idx, char *c0, size_t l0, char *c1, size_t l1)
@@ -510,21 +536,21 @@ static void page_sensor(int idx, char *c0, size_t l0, char *c1, size_t l1)
         return;
     }
     if (sensors_detail(idx, c0, l0)) {
-        // a form feed splits the detail text: values left, explanations right
+        // a form feed splits the detail text: left and right table column
         char *ff = strchr(c0, '\f');
         if (ff) {
             *ff = '\0';
             strlcpy(c1, ff + 1, l1);
             return;
         }
-        snprintf(c1, l1, "%s\nreads ok %" PRIu32 ", errors %" PRIu32, s->info, s->ok_count, s->err_count);
+        snprintf(c1, l1, "%s\nReads ok\t%" PRIu32 "\nErrors\t%" PRIu32, s->info, s->ok_count, s->err_count);
         return;
     }
     // metrics first (left, overflow right), then the driver state at the end of the right column
     metric_list_t ml = {.prefix = s->name, .buf = {c0, c1}, .len = {l0, l1}};
     metrics_foreach(add_metric, &ml);
-    snprintf(c1 + strlen(c1), l1 - strlen(c1), "\n%s\nreads ok %" PRIu32 ", errors %" PRIu32, s->info, s->ok_count,
-             s->err_count);
+    snprintf(c1 + strlen(c1), l1 - strlen(c1), "%s%s\nReads ok\t%" PRIu32 "\nErrors\t%" PRIu32, c1[0] ? "\n" : "",
+             s->info, s->ok_count, s->err_count);
 }
 
 // metrics of a node: "<name>.x" and "<name>_<sensor>.x"
@@ -543,11 +569,7 @@ static void add_node_metric(const metric_t *m, void *arg)
     if (strstr(q, "counter") || strstr(q, "rssi")) {
         return;   // shown in the right column
     }
-    int col = ml->n < 9 ? 0 : 1;
-    char *b = ml->buf[col];
-    snprintf(b + strlen(b), ml->len[col] - strlen(b), "%-22.22s %9.2f%s\n", q, m->value,
-             metrics_is_fresh(m) ? "" : " (old)");
-    ml->n++;
+    add_metric_row(ml, q, m);
 }
 
 static void page_node(int idx, char *c0, size_t l0, char *c1, size_t l1)
@@ -570,15 +592,17 @@ static void page_node(int idx, char *c0, size_t l0, char *c1, size_t l1)
         strlcpy(c0, "no values yet", l0);
     }
     const char *st = in->level == NODES_ALARM ? "ALARM: no data" : (in->level == NODES_WARN ? "warning: no data" : "ok");
-    char age[24] = "never";
+    char age[24] = "never", rssi[16] = "RSSI\t-";
     if (in->seen) {
         console_fmt_uptime(age, sizeof(age), esp_timer_get_time() - in->last_us, false);
+        strlcat(age, " ago", sizeof(age));
+        snprintf(rssi, sizeof(rssi), "RSSI\t%d\tdBm", in->rssi);
     }
     snprintf(c1 + strlen(c1), l1 - strlen(c1),
-             "%sAddress  %s\nState    %s\nLast     %s ago\nRSSI     %d dBm\nCounter  %lu\n"
-             "Received %lu, lost %lu\nMIC err  %lu, old %lu\n",
-             c1[0] ? "\n" : "", a, st, age, in->rssi, (unsigned long)in->counter, (unsigned long)in->rx,
-             (unsigned long)in->missed, (unsigned long)in->mic_errors, (unsigned long)in->old);
+             "Address\t%s\nState\t%s\nLast\t%s\n%s\nCounter\t%lu\nReceived\t%lu\nLost\t%lu\n"
+             "MIC errors\t%lu\nOld\t%lu\n",
+             a, st, age, rssi, (unsigned long)in->counter, (unsigned long)in->rx, (unsigned long)in->missed,
+             (unsigned long)in->mic_errors, (unsigned long)in->old);
 }
 
 static void page_system(char *c0, size_t l0, char *c1, size_t l1)
@@ -598,7 +622,7 @@ static void page_system(char *c0, size_t l0, char *c1, size_t l1)
     case ESP_RST_EXT: rr = "external"; break;
     default: rr = "other"; break;
     }
-    snprintf(c0, l0, "Firmware %s\nIDF      %s\nBoard    %s\nUptime   %s\nReset    %s\nHeap     %u kB\nPSRAM    %u kB",
+    snprintf(c0, l0, "Firmware\t%s\nIDF\t%s\nBoard\t%s\nUptime\t%s\nReset\t%s\nHeap free\t%u\tkB\nPSRAM free\t%u\tkB",
              app->version, app->idf_ver, BOARD_NAME, up, rr,
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
@@ -608,23 +632,23 @@ static void page_system(char *c0, size_t l0, char *c1, size_t l1)
         gpio_num_t psda, pscl;
         board_i2c_pins(b, &psda, &pscl);
         board_i2c_idle_levels(b, &sda, &scl);
-        snprintf(c1 + strlen(c1), l1 - strlen(c1), "I2C %d    GPIO%d/%d, pull-ups %s\n", b + 1, psda, pscl,
+        snprintf(c1 + strlen(c1), l1 - strlen(c1), "I2C %d\tGPIO%d/%d, pull-ups %s\n", b + 1, psda, pscl,
                  (sda && scl) ? "ok" : "none");
     }
     epd_stats_t e;
     epd_get_stats(&e);
     snprintf(c1 + strlen(c1), l1 - strlen(c1),
-             "E-paper  %" PRIu32 " full, %" PRIu32 " partial\nLast     SPI %" PRIu32 " ms, panel %" PRIu32
-             " ms\nTimeouts %" PRIu32,
+             "E-paper\t%" PRIu32 " full, %" PRIu32 " partial\nLast SPI\t%" PRIu32 "\tms\nLast panel\t%" PRIu32
+             "\tms\nTimeouts\t%" PRIu32,
              e.full_count, e.partial_count, e.last_spi_ms, e.last_refresh_ms, e.busy_timeouts);
     char token[HEALTH_TOKEN_LEN + 1];
     if (health_coredump_token(token, sizeof(token))) {
-        snprintf(c1 + strlen(c1), l1 - strlen(c1), "\nCore dump  HTTP port 80\nToken    %s", token);
+        snprintf(c1 + strlen(c1), l1 - strlen(c1), "\nCore dump\tHTTP port 80\nToken\t%s", token);
     }
     char w[96];
     sensors_warnings(w, sizeof(w));
     if (w[0]) {
-        snprintf(c1 + strlen(c1), l1 - strlen(c1), "\nWARNING  %s", w);
+        snprintf(c1 + strlen(c1), l1 - strlen(c1), "\nWARNING %s", w);
     }
 }
 
@@ -640,16 +664,18 @@ static void page_knx(char *c0, size_t l0, char *c1, size_t l1)
         if (g[i].dir != KNX_LISTEN) {
             continue;
         }
-        char *c = shown < 9 ? c0 : c1;   // 9 lines in a column
-        size_t l = shown < 9 ? l0 : l1;
-        char name[24], val[24] = "--";
+        char *c = shown < UI_TABLE_ROWS ? c0 : c1;
+        size_t l = shown < UI_TABLE_ROWS ? l0 : l1;
+        char name[24], val[16] = "--";
+        const char *unit = "";
         if (g[i].name[0]) {
             strlcpy(name, g[i].name, sizeof(name));
         } else {
             knx_ga_format(g[i].ga, name, sizeof(name));
         }
         if (g[i].has_value) {
-            snprintf(val, sizeof(val), "%.1f %s", knx_display_value(g[i].dpt, g[i].value), knx_dpt_unit(g[i].dpt));
+            snprintf(val, sizeof(val), "%.1f", knx_display_value(g[i].dpt, g[i].value));
+            unit = knx_dpt_unit(g[i].dpt);
         }
         char age[16] = "";
         if (g[i].last_rx_us) {
@@ -662,16 +688,89 @@ static void page_knx(char *c0, size_t l0, char *c1, size_t l1)
                 snprintf(age, sizeof(age), "%lld h", m / 60);
             }
         }
-        snprintf(c + strlen(c), l - strlen(c), "%-14.14s %10s  %s\n", name, val, age);
+        snprintf(c + strlen(c), l - strlen(c), "%s\t%s\t%s%s%s\n", name, val, unit, unit[0] && age[0] ? ", " : "",
+                 age);
         shown++;
     }
     knx_status_t k;
     knx_get_status(&k);
-    snprintf(c1 + strlen(c1), l1 - strlen(c1), "%sBus      %lu telegrams/min\n%s", c1[0] ? "\n" : "",
-             (unsigned long)k.rx_last_min, k.running ? "" : "KNX      not joined\n");
+    snprintf(c1 + strlen(c1), l1 - strlen(c1), "%sBus\t%lu\ttelegrams/min\n%s", c1[0] ? "\n" : "",
+             (unsigned long)k.rx_last_min, k.running ? "" : "KNX\tnot joined\n");
 }
 
 static void update_overlay(void);
+
+// --- tables of the detail pages (docs/plan.md, "Detail pages as tables") ---
+
+// UTF-8 code point at s[*i]; *i goes to the next one
+static uint32_t utf8_next(const char *s, size_t n, size_t *i)
+{
+    unsigned char c = (unsigned char)s[*i];
+    int len = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 1;
+    uint32_t cp = len == 1 ? c : len == 2 ? (c & 0x1f) : len == 3 ? (c & 0x0f) : (c & 0x07);
+    for (int k = 1; k < len && *i + k < n; k++) {
+        cp = (cp << 6) | ((unsigned char)s[*i + k] & 0x3f);
+    }
+    *i += len;
+    return cp;
+}
+
+static int text_width(const char *s, size_t n, void *ctx)
+{
+    const lv_font_t *f = ctx;
+    int w = 0;
+    size_t i = 0;
+    while (i < n) {
+        uint32_t cp = utf8_next(s, n, &i);
+        size_t j = i;
+        uint32_t next = i < n ? utf8_next(s, n, &j) : 0;
+        w += lv_font_get_glyph_width(f, cp, next);
+    }
+    return w;
+}
+
+static void set_cell(lv_obj_t *l, int x, int y, const char *p, size_t n, int w)
+{
+    if (w > 0 && lv_obj_get_style_width(l, 0) != w) {
+        lv_obj_set_width(l, w);
+    }
+    char b[96];
+    snprintf(b, sizeof(b), "%.*s", (int)n, p);
+    set_text(l, b);
+    if (lv_obj_get_x_aligned(l) != x || lv_obj_get_y_aligned(l) != y) {
+        lv_obj_set_pos(l, x, y);
+    }
+}
+
+static void show_table(int c, const char *text)
+{
+    static ui_row_t rows[UI_TABLE_ROWS];
+    int n = ui_table_layout(text, strlen(text), rows, UI_TABLE_ROWS, text_width, (void *)&font_dejavu_18);
+    int x0 = k_col_x[c], row_h = lv_font_get_line_height(&font_dejavu_18);
+    for (int r = 0; r < UI_TABLE_ROWS; r++) {
+        lv_obj_t **cell = s_cell[c][r];
+        int y = TABLE_Y + r * row_h;
+        const ui_row_t *w = &rows[r];
+        if (r >= n) {
+            set_text(cell[0], "");
+            set_text(cell[1], "");
+            set_text(cell[2], "");
+            continue;
+        }
+        set_cell(cell[0], x0, y, w->name ? w->name : "", w->name_len, 0);
+        if (w->kind == UI_ROW_VALUE) {
+            set_cell(cell[1], x0 + w->x_num, y, w->num, w->num_len, 0);
+            char v[96];
+            // decimals, then the unit with one space (no space without a unit)
+            snprintf(v, sizeof(v), "%.*s%s%.*s", (int)w->frac_len, w->frac, w->text_len ? " " : "",
+                     (int)w->text_len, w->text);
+            set_cell(cell[2], x0 + w->x_val, y, v, strlen(v), k_col_end[c] - x0 - w->x_val);
+        } else {
+            set_text(cell[1], "");
+            set_cell(cell[2], x0 + w->x_val, y, w->text, w->text_len, k_col_end[c] - x0 - w->x_val);
+        }
+    }
+}
 
 static void update_page(void)
 {
@@ -709,8 +808,8 @@ static void update_page(void)
             page_node(idx - ns, c0, sizeof(c0), c1, sizeof(c1));
         }
     }
-    set_text(s_col[0], c0);
-    set_text(s_col[1], c1);
+    show_table(0, c0);
+    show_table(1, c1);
     char b[16];
     snprintf(b, sizeof(b), "%d/%d", s_page + 1, count);
     set_text(s_pageno2, b);
@@ -853,6 +952,22 @@ static void ui_task(void *arg)
 // pixels ('#' = any black pixel). Lets you check the layout without looking at the panel.
 static int cmd_screen(int argc, char **argv)
 {
+    // "screen key up|down|exit": the same as the key on the board (page test without the board)
+    if (argc == 3 && strcmp(argv[1], "key") == 0) {
+        ui_msg_t m = {.type = MSG_KEY};
+        if (strcmp(argv[2], "up") == 0) {
+            m.key.key = APP_KEY_UP;
+        } else if (strcmp(argv[2], "down") == 0) {
+            m.key.key = APP_KEY_DOWN;
+        } else if (strcmp(argv[2], "exit") == 0) {
+            m.key.key = APP_KEY_EXIT;
+        } else {
+            printf("usage: screen key up|down|exit\n");
+            return 1;
+        }
+        xQueueSend(s_q, &m, 0);
+        return 0;
+    }
     int sc = argc > 1 ? atoi(argv[1]) : 4;
     if (sc < 1 || sc > 16) {
         sc = 4;
@@ -898,7 +1013,7 @@ static esp_err_t display_init(void)
     lv_display_set_flush_cb(s_disp, flush_cb);
     ESP_LOGI(TAG, "event=ready lvgl=%d.%d.%d width=%d height=%d format=I1 stride=%d", LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH,
              EPD_WIDTH, EPD_HEIGHT, s_stride);
-    const esp_console_cmd_t c = {.command = "screen", .help = "screen [scale]: print the panel content", .func = cmd_screen};
+    const esp_console_cmd_t c = {.command = "screen", .help = "screen [scale]: print the panel content; screen key up|down|exit: as the key", .func = cmd_screen};
     esp_console_cmd_register(&c);
     return ESP_OK;
 }

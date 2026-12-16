@@ -246,3 +246,40 @@ bool nodes_wants_time(const rk_obj_t *o, int n)
     }
     return false;
 }
+
+int nodes_keys_update(nodes_keys_t *ks, const nodes_metric_t *m, int nm, char (*drop)[48], int max_drop)
+{
+    // keys of the list that are not in this packet: one more packet without them
+    int nd = 0;
+    for (int i = 0; i < ks->n;) {
+        bool in = false;
+        for (int j = 0; j < nm && !in; j++) {
+            in = strcmp(ks->k[i].key, m[j].key) == 0;
+        }
+        if (in) {
+            ks->k[i].missing = 0;
+        } else if (ks->k[i].missing < NODES_DROP_AFTER) {
+            ks->k[i].missing++;
+        }
+        if (ks->k[i].missing >= NODES_DROP_AFTER && nd < max_drop) {
+            strlcpy(drop[nd++], ks->k[i].key, sizeof(drop[0]));
+            memmove(&ks->k[i], &ks->k[i + 1], (size_t)(ks->n - i - 1) * sizeof(ks->k[0]));
+            ks->n--;
+            continue;
+        }
+        i++;
+    }
+    // new keys
+    for (int j = 0; j < nm; j++) {
+        bool known = false;
+        for (int i = 0; i < ks->n && !known; i++) {
+            known = strcmp(ks->k[i].key, m[j].key) == 0;
+        }
+        if (!known && ks->n < NODES_KEYS_MAX) {
+            strlcpy(ks->k[ks->n].key, m[j].key, sizeof(ks->k[0].key));
+            ks->k[ks->n].missing = 0;
+            ks->n++;
+        }
+    }
+    return nd;
+}

@@ -4,6 +4,7 @@
 #include <time.h>
 
 #include "appcfg.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -51,10 +52,12 @@ typedef struct {
     stored_t cfg;
     rk_replay_t rp;
     nodes_info_t info;
+    nodes_keys_t keys;   // metric keys and the packets without them (sensor removed)
 } node_t;
 
 static SemaphoreHandle_t s_lock;
-static node_t s_nodes[NODES_MAX];
+// PSRAM: 8 nodes with their key lists are about 7 kB (internal heap free is about 30 kB)
+EXT_RAM_BSS_ATTR static node_t s_nodes[NODES_MAX];
 static int s_n;
 static nodes_unknown_t s_unknown[NODES_UNKNOWN_MAX];
 static int s_n_unknown;
@@ -373,6 +376,20 @@ static void handle(const pkt_t *p)
         if (strlen(m[j].key) < METRIC_KEY_LEN) {
             metrics_publish(m[j].key, m[j].value);
         }
+    }
+    // a key that is not in NODES_DROP_AFTER packets in sequence: the sensor is gone
+    static char drop[NODES_KEYS_MAX][48];
+    int nd = 0;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    i = find_addr(p->addr);
+    if (i >= 0) {
+        nd = nodes_keys_update(&s_nodes[i].keys, m, nm, drop, NODES_KEYS_MAX);
+    }
+    xSemaphoreGive(s_lock);
+    for (int j = 0; j < nd; j++) {
+        bool was = metrics_remove(drop[j]);
+        ESP_LOGI(TAG, "event=metric_removed name=%s key=%s packets_without=%d found=%d", name, drop[j],
+                 NODES_DROP_AFTER, was);
     }
     char key_s[METRIC_KEY_LEN];
     snprintf(key_s, sizeof(key_s), "%s.rssi_dbm", name);

@@ -113,6 +113,47 @@ int main(void)
     nodes_time_info(1764950400, &tt);
     CHECK(tt.off_min == 0 && tt.next_utc == RK_TIME_NONE, "UTC: off %d next %u", tt.off_min, tt.next_utc);
 
+    // removed sensor: the key goes after NODES_DROP_AFTER packets without it
+    nodes_keys_t ks = {0};
+    char drop[NODES_KEYS_MAX][48];
+    nodes_metric_t p1[] = {{"bad_bme280.temperature_c", 21}, {"bad_bme280.humidity_pct", 40}, {"bad.battery_pct", 60}};
+    nodes_metric_t p2[] = {{"bad_bme680.temperature_c", 21}, {"bad_bme680.humidity_pct", 40}, {"bad.battery_pct", 60}};
+    CHECK(nodes_keys_update(&ks, p1, 3, drop, NODES_KEYS_MAX) == 0 && ks.n == 3, "first packet: n %d", ks.n);
+    for (int i = 1; i < NODES_DROP_AFTER; i++) {
+        CHECK(nodes_keys_update(&ks, p2, 3, drop, NODES_KEYS_MAX) == 0, "packet %d without bme280", i);
+    }
+    int nd = nodes_keys_update(&ks, p2, 3, drop, NODES_KEYS_MAX);
+    CHECK(nd == 2 && !strcmp(drop[0], "bad_bme280.temperature_c") && !strcmp(drop[1], "bad_bme280.humidity_pct"),
+          "drop after %d: %d", NODES_DROP_AFTER, nd);
+    CHECK(ks.n == 3, "list: bme680 x 2 + battery, n %d", ks.n);
+    CHECK(nodes_keys_update(&ks, p2, 3, drop, NODES_KEYS_MAX) == 0, "no second drop");
+    // a key that comes back before NODES_DROP_AFTER starts again at 0
+    nodes_metric_t p3[] = {{"bad.battery_pct", 60}};
+    for (int i = 0; i < NODES_DROP_AFTER - 1; i++) {
+        nodes_keys_update(&ks, p3, 1, drop, NODES_KEYS_MAX);
+    }
+    nodes_keys_update(&ks, p2, 3, drop, NODES_KEYS_MAX);
+    for (int i = 0; i < NODES_DROP_AFTER - 1; i++) {
+        CHECK(nodes_keys_update(&ks, p3, 1, drop, NODES_KEYS_MAX) == 0, "back: count again, %d", i);
+    }
+    CHECK(nodes_keys_update(&ks, p3, 1, drop, NODES_KEYS_MAX) == 2, "back: drop after 5 again");
+    // drop list too small: the rest stays for the next packet
+    nodes_keys_t k2 = {0};
+    nodes_keys_update(&k2, p2, 3, drop, NODES_KEYS_MAX);
+    for (int i = 0; i < NODES_DROP_AFTER - 1; i++) {
+        nodes_keys_update(&k2, p3, 1, drop, NODES_KEYS_MAX);
+    }
+    CHECK(nodes_keys_update(&k2, p3, 1, drop, 1) == 1 && k2.n == 2, "max_drop 1: n %d", k2.n);
+    CHECK(nodes_keys_update(&k2, p3, 1, drop, 1) == 1 && k2.n == 1, "rest next packet: n %d", k2.n);
+    // full list: a new key is not kept
+    nodes_keys_t k3 = {0};
+    nodes_metric_t many[NODES_KEYS_MAX + 1];
+    for (int i = 0; i <= NODES_KEYS_MAX; i++) {
+        snprintf(many[i].key, sizeof(many[i].key), "x.k%d", i);
+    }
+    nodes_keys_update(&k3, many, NODES_KEYS_MAX + 1, drop, NODES_KEYS_MAX);
+    CHECK(k3.n == NODES_KEYS_MAX, "full: n %d", k3.n);
+
     printf("%s (%d failures)\n", fails ? "FAILED" : "all tests passed", fails);
     return fails ? 1 : 0;
 }
