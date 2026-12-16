@@ -39,46 +39,107 @@
 	};
 };
 
-/* Node 2: Sharp Memory Display 1.3 inch 168 x 144 (README "Hardware of node 2"). All nodes have
- * it in the devicetree; the setting "rk display on" uses it (it cannot be detected).
- * SCLK D8 (P2.01) and MOSI D10 (P2.02): spi00 pins of the board. CS D3, EXTCOMIN D2.
+/* Node 2 "bad" (README "Hardware of node 2", 2026-12-16): Waveshare 1.54 inch e-paper V2
+ * (SSD1681, 200 x 200) on spi00, and the Seeed XIAO Logger HAT. The display cannot be detected
+ * (no data line to the node); the setting "rk display on" uses it.
+ * DIN D10 (P2.02) and CLK D8 (P2.01): spi00 pins of the board. CS D2, DC D3, RST D6, BUSY D7.
  */
+#include <zephyr/dt-bindings/mipi_dbi/mipi_dbi.h>
+
 / {
 	chosen {
-		zephyr,display = &sharp_lcd;
+		zephyr,display = &epd;
 	};
 
 	/* battery: AIN7 (P1.14) through the 1:2 divider of the board, switched by vbat-pwr (P1.15) */
 	zephyr,user {
 		io-channels = <&adc 7>;
 	};
+
+	mipi_dbi_epd {
+		compatible = "zephyr,mipi-dbi-spi";
+		spi-dev = <&spi00>;
+		dc-gpios = <&gpio1 7 GPIO_ACTIVE_HIGH>;    /* D3 */
+		reset-gpios = <&gpio2 8 GPIO_ACTIVE_LOW>;  /* D6 */
+		write-only;                                /* no MISO: D9 is the HAT supply */
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		/* as zephyr/boards/shields/waveshare_epaper/waveshare_epaper_gdeh0154a07.overlay
+		 * (SSD1681, 200 x 200): tssv, border waveforms, empty "partial" profile = OTP values
+		 */
+		epd: ssd16xxfb@0 {
+			compatible = "solomon,ssd1681";
+			reg = <0>;
+			/* spi00 runs from 128 MHz with an even divisor of 4..126 (VERIFIED: nrfx
+			 * nrf54l15_application_peripherals.h; 1 MHz gave -EINVAL, 2026-12-05).
+			 * 128 MHz / 32 = 4 MHz, as the Zephyr example.
+			 */
+			mipi-max-frequency = <4000000>;
+			width = <200>;
+			height = <200>;
+			busy-gpios = <&gpio2 7 GPIO_ACTIVE_HIGH>;  /* D7 */
+			tssv = <0x80>;                             /* internal temperature sensor */
+
+			full {
+				border-waveform = <0x05>;
+			};
+
+			partial {
+				border-waveform = <0x3c>;
+			};
+		};
+	};
+};
+
+/* spi00 without MISO: D9 (P2.04) is the supply of the HAT sensors */
+&pinctrl {
+	spi00_rk_default: spi00_rk_default {
+		group1 {
+			psels = <NRF_PSEL(SPIM_SCK, 2, 1)>,
+				<NRF_PSEL(SPIM_MOSI, 2, 2)>;
+		};
+	};
+
+	spi00_rk_sleep: spi00_rk_sleep {
+		group1 {
+			psels = <NRF_PSEL(SPIM_SCK, 2, 1)>,
+				<NRF_PSEL(SPIM_MOSI, 2, 2)>;
+			low-power-enable;
+		};
+	};
 };
 
 &spi00 {
 	status = "okay";
-	cs-gpios = <&gpio1 7 GPIO_ACTIVE_HIGH>;   /* D3; the LS0xx chip select is active high */
+	pinctrl-0 = <&spi00_rk_default>;
+	pinctrl-1 = <&spi00_rk_sleep>;
+	pinctrl-names = "default", "sleep";
+	cs-gpios = <&gpio1 6 GPIO_ACTIVE_LOW>;   /* D2 */
+};
 
-	sharp_lcd: ls0xx@0 {
-		compatible = "sharp,ls0xx";
-		reg = <0>;
-		/* spi00 runs from 128 MHz with an even divisor of 4..126 (VERIFIED: nrfx
-		 * nrf54l15_application_peripherals.h, nrfx_spim.c): 1 MHz gives -EINVAL.
-		 * 128 MHz / 126 = 1.016 MHz, the lowest clock of spi00.
-		 */
-		spi-max-frequency = <1015873>;
-		/* CS setup and hold: ASSUMPTION 3 us / 1 us (LS013B7DH03 datasheet, from memory).
-		 * Without them (0) the display showed changing dots only (2026-12-05).
-		 */
-		spi-cs-setup-delay-ns = <6000>;
-		spi-cs-hold-delay-ns = <6000>;
-		/* LS013B7DH05: 144 wide, 168 lines (portrait). 168 x 144 gave random dots for text,
-		 * but correct stripes (rows of equal bytes), 2026-12-05.
-		 * ASSUMPTION: Adafruit example Adafruit_SharpMem(..., 144, 168).
-		 */
-		width = <144>;
-		height = <168>;
-		extcomin-gpios = <&gpio1 6 GPIO_ACTIVE_HIGH>;   /* D2; EXTMODE is on 3V3 */
-		extcomin-frequency = <1>;            /* Hz: VCOM toggle by the driver thread */
+/* XIAO Logger HAT: D9 supplies the SHT40 and the BH1750 (Thomas changed it from D10). The
+ * GPIO hog sets it at the start of the GPIO driver, before the sensor drivers start.
+ * ASSUMPTION: high = on (README "Hardware of node 2").
+ */
+&gpio2 {
+	hat_pwr {
+		gpio-hog;
+		gpios = <4 GPIO_ACTIVE_HIGH>;
+		output-high;
+	};
+};
+
+&i2c22 {
+	/* XIAO Logger HAT: BH1750 with ADDR low (0x23), PCF8563 (0x51). VERIFIED: i2c scan 2026-12-16 */
+	bh1750: bh1750@23 {
+		compatible = "rohm,bh1750";
+		reg = <0x23>;
+	};
+
+	pcf8563: pcf8563@51 {
+		compatible = "nxp,pcf8563";
+		reg = <0x51>;
 	};
 };
 
@@ -114,6 +175,11 @@
 	bme680_77b: bme680@77 {
 		compatible = "bosch,bme680";
 		reg = <0x77>;
+	};
+
+	bh1750_b: bh1750@23 {
+		compatible = "rohm,bh1750";
+		reg = <0x23>;
 	};
 
 	/* DS2482-100: same commands as the DS2484 for this driver (DRST, WCFG, 1-Wire commands;

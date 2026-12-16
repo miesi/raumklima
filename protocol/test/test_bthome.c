@@ -151,6 +151,19 @@ int main(void)
     CHECK(rk_replay_accept(&rp, 9) == false, "older");
     CHECK(rk_replay_accept(&rp, 11) == true, "newer");
 
+    // illuminance: example of bthome.io/format, 05138A14 = 13460.67 lx
+    size_t ln = rk_bthome_put(b, sizeof(b), RK_OBJ_ILLUMINANCE, 13460.67, true);
+    hex(b, ln, h);
+    CHECK(strcmp(h, "05138a14") == 0, "illuminance: %s", h);
+    k = rk_bthome_parse(b, ln, o, 8);
+    CHECK(k == 1 && o[0].id == RK_OBJ_ILLUMINANCE && o[0].valid && o[0].value > 13460.66 && o[0].value < 13460.68,
+          "illuminance parse k=%d", k);
+    ln = rk_bthome_put(b, sizeof(b), RK_OBJ_ILLUMINANCE, 0, false);
+    hex(b, ln, h);
+    CHECK(strcmp(h, "05ffffff") == 0, "illuminance no value: %s", h);
+    k = rk_bthome_parse(b, ln, o, 8);
+    CHECK(k == 1 && !o[0].valid, "illuminance no value parse");
+
     // time reply (README "Time reply"): object bytes, little endian
     size_t tn = 0;
     tn += rk_bthome_put(b + tn, sizeof(b) - tn, RK_OBJ_TIMESTAMP, 1764950400, true);

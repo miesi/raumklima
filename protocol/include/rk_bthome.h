@@ -22,6 +22,7 @@ extern "C" {
 #define RK_OBJ_TEMPERATURE 0x02   // sint16, 0.01 degrees C
 #define RK_OBJ_HUMIDITY 0x03      // uint16, 0.01 %
 #define RK_OBJ_PRESSURE 0x04      // uint24, 0.01 hPa
+#define RK_OBJ_ILLUMINANCE 0x05   // uint24, 0.01 lx
 #define RK_OBJ_VOLTAGE 0x0C       // uint16, 0.001 V
 #define RK_OBJ_MOISTURE 0x14      // uint16, 0.01 %
 #define RK_OBJ_LAYOUT 0xF0        // uint16, our sensor bit mask (BTHome: device type id)
@@ -41,6 +42,7 @@ extern "C" {
 #define RK_LAYOUT_OW_MASK 0x0030
 #define RK_LAYOUT_BATTERY 0x0040
 #define RK_LAYOUT_CHIRP 0x0080
+#define RK_LAYOUT_BH1750 0x0100
 #define RK_LAYOUT_WANT_TIME 0x8000   // flag: the node wants a time reply (version 1)
 
 #define RK_E_SHORT -1    // data too short or object cut

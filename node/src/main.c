@@ -5,6 +5,7 @@
 #include <string.h>
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/device.h>
+#include <zephyr/drivers/rtc.h>
 #include <zephyr/drivers/sensor.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -61,6 +62,21 @@ static air_t air[] = {
      RK_LAYOUT_BME680, true},
 };
 #define N_AIR ARRAY_SIZE(air)
+
+// BH1750 (XIAO Logger HAT): i2c22, then i2c30; the first ready one at start
+static const struct device *const lux_cand[] = {AIR_DEV(bh1750), AIR_DEV(bh1750_b)};
+static const struct device *lux_dev;
+static bool lux_ok;
+static float lux;
+
+// PCF8563 real-time clock (README "Real-time clock"): keeps UTC
+static const struct device *const rtc_dev = AIR_DEV(pcf8563);
+static bool rtc_on;                    // ready at start
+static bool rtc_written;
+static int64_t rtc_written_s;          // uptime of the last write
+static uint32_t rtc_reads, rtc_writes, rtc_errors;
+static rk_time_t saved_tz;             // "rk/tz": offsets of the last time reply
+static bool have_tz;
 
 static struct {
     uint8_t key[RK_KEY_LEN];
@@ -130,6 +146,8 @@ static int set_cb(const char *name, size_t len, settings_read_cb read_cb, void *
         read_cb(arg, &cfg.seconds, 1);
     } else if (!strcmp(name, "cap") && len == sizeof(uint16_t)) {
         read_cb(arg, &cfg.capacity_mah, sizeof(uint16_t));
+    } else if (!strcmp(name, "tz") && len == sizeof(rk_time_t)) {
+        have_tz = read_cb(arg, &saved_tz, sizeof(rk_time_t)) == sizeof(rk_time_t);
     }
     return 0;
 }
@@ -163,11 +181,21 @@ static void read_air(air_t *a)
     }
 }
 
+static void read_lux(void)
+{
+    struct sensor_value v;
+    lux_ok = lux_dev && sensor_sample_fetch(lux_dev) == 0 && sensor_channel_get(lux_dev, SENSOR_CHAN_LIGHT, &v) == 0;
+    if (lux_ok) {
+        lux = sensor_value_to_float(&v);
+    }
+}
+
 static void measure(void)
 {
     for (size_t i = 0; i < N_AIR; i++) {
         read_air(&air[i]);
     }
+    read_lux();
     if (w1) {
         ow_measure(w1, &ow);   // the sensors found at start: fixed positions
     }
@@ -186,6 +214,9 @@ static uint16_t layout(void)
     }
     if (disp_on) {
         l |= RK_LAYOUT_WANT_TIME;   // the hub replies with the time only to this flag
+    }
+    if (lux_dev) {
+        l |= RK_LAYOUT_BH1750;
     }
     for (size_t i = 0; i < N_AIR; i++) {
         if (air[i].used) {
@@ -222,11 +253,89 @@ static size_t make_objects(uint8_t *b, size_t len)
             n += rk_bthome_put(b + n, len - n, RK_OBJ_PRESSURE, air[i].p_hpa, air[i].ok);
         }
     }
+    if (lux_dev) {
+        n += rk_bthome_put(b + n, len - n, RK_OBJ_ILLUMINANCE, lux, lux_ok);
+    }
     if (cfg.battery) {
         n += rk_bthome_put(b + n, len - n, RK_OBJ_VOLTAGE, batt_mv / 1000.0, batt_mv > 0);
     }
     n += rk_bthome_put(b + n, len - n, RK_OBJ_LAYOUT, layout(), true);
     return n;
+}
+
+// ------------------------------------------------------------------ real-time clock
+
+// write the time of the hub into the PCF8563 (first reply after the start, then once per hour)
+static void rtc_write(void)
+{
+    int64_t now_ms = k_uptime_get();
+    if (!rtc_on || !nl_rtc_write_due(rtc_written, rtc_written_s, now_ms / 1000)) {
+        return;
+    }
+    struct tm tm;
+    nl_utc_to_tm(nl_utc_now(disp.utc_at_sync, disp.uptime_at_sync_ms, now_ms), &tm);
+    struct rtc_time rt = {.tm_sec = tm.tm_sec, .tm_min = tm.tm_min, .tm_hour = tm.tm_hour, .tm_mday = tm.tm_mday,
+                          .tm_mon = tm.tm_mon, .tm_year = tm.tm_year, .tm_wday = tm.tm_wday, .tm_yday = -1,
+                          .tm_isdst = -1};
+    int r = rtc_set_time(rtc_dev, &rt);
+    if (r) {
+        rtc_errors++;
+        LOG_ERR("event=rtc_write_failed result=%d", r);
+        return;
+    }
+    rtc_written = true;
+    rtc_written_s = now_ms / 1000;
+    rtc_writes++;
+    LOG_INF("event=rtc_written");
+}
+
+// no time, or the last time is 3600 s old: take the time of the PCF8563
+static void rtc_read(void)
+{
+    int64_t now_ms = k_uptime_get();
+    if (!rtc_on || !nl_rtc_read_due(disp.src, disp.uptime_at_sync_ms / 1000, now_ms / 1000)) {
+        return;
+    }
+    struct rtc_time rt;
+    int r = rtc_get_time(rtc_dev, &rt);
+    if (r) {
+        rtc_errors++;
+        // -ENODATA: the clock lost its supply and has no valid time (driver: VL flag)
+        LOG_WRN("event=rtc_read_failed result=%d", r);
+        return;
+    }
+    struct tm tm = {.tm_sec = rt.tm_sec, .tm_min = rt.tm_min, .tm_hour = rt.tm_hour, .tm_mday = rt.tm_mday,
+                    .tm_mon = rt.tm_mon, .tm_year = rt.tm_year};
+    int64_t utc = nl_utc_from_tm(&tm);
+    rtc_reads++;
+    if (!nl_utc_valid(utc)) {
+        LOG_WRN("event=rtc_not_plausible utc=%lld", utc);
+        return;
+    }
+    disp.src = NL_SRC_RTC;
+    disp.utc_at_sync = (uint32_t)utc;
+    disp.uptime_at_sync_ms = now_ms;
+    if (have_tz) {
+        disp.tz = saved_tz;
+    } else {
+        disp.tz = (rk_time_t){.utc = (uint32_t)utc, .off_min = 0, .next_utc = RK_TIME_NONE, .next_off_min = 0};
+    }
+    LOG_INF("event=rtc_time utc=%lld tz=%s", utc, have_tz ? "saved" : "none (UTC)");
+}
+
+// save the offsets of a time reply when they change (flash: not each minute)
+static void save_tz(const rk_time_t *t)
+{
+    if (have_tz && saved_tz.off_min == t->off_min && saved_tz.next_utc == t->next_utc &&
+        saved_tz.next_off_min == t->next_off_min) {
+        return;
+    }
+    saved_tz = *t;
+    have_tz = true;
+    int r = settings_save_one("rk/tz", &saved_tz, sizeof(saved_tz));
+    if (r) {
+        LOG_ERR("event=save_failed what=tz result=%d", r);
+    }
 }
 
 // ------------------------------------------------------------------ radio
@@ -326,10 +435,12 @@ static void listen_for_time(uint32_t counter, int64_t start)
         }
         if (hubs == 0) {
             int64_t now = k_uptime_get();
-            disp.synced = true;
+            disp.src = NL_SRC_HUB;
             disp.utc_at_sync = t.utc;
             disp.uptime_at_sync_ms = m.rx_ms;
             disp.tz = t;
+            save_tz(&t);
+            rtc_write();
             memcpy(first, m.addr, 6);
             hubs = 1;
             replies_ok++;
@@ -409,6 +520,8 @@ static void update_display(void)
         disp.ow_ok[i] = i < ow.n && ow.valid[i];
         disp.ow_t[i] = ow.temp_c[i];
     }
+    disp.lux_ok = lux_dev && lux_ok;
+    disp.lux = lux;
     disp.batt_pct = cfg.battery && batt_mv > 0 ? nl_batt_pct(batt_mv) : -1;
     display_update(&disp);
 }
@@ -534,8 +647,12 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
     shell_print(sh, "counter   %u (saved %u)", cfg.counter, cfg.saved_counter);
     shell_print(sh, "interval  %u s, measurements since start %u", cfg.interval_s, measurements);
     shell_print(sh, "layout    0x%04x", layout());
-    shell_print(sh, "display   %s%s, seconds %s", cfg.display ? "on" : "off",
-                cfg.display && !disp_on ? " (NOT READY)" : "", cfg.seconds ? "on" : "off");
+    uint32_t full = 0, partial = 0;
+    if (disp_on) {
+        display_stats(&full, &partial);
+    }
+    shell_print(sh, "display   %s%s, seconds %s, refreshes %u full, %u partial", cfg.display ? "on" : "off",
+                cfg.display && !disp_on ? " (NOT READY)" : "", cfg.seconds ? "on" : "off", full, partial);
     if (cfg.battery) {
         int pct = batt_mv > 0 ? nl_batt_pct(batt_mv) : -1;
         if (cfg.capacity_mah && pct >= 0) {
@@ -548,16 +665,28 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
     } else {
         shell_print(sh, "battery   off");
     }
-    if (disp.synced) {
+    if (disp.src != NL_SRC_NONE) {
         uint32_t utc = nl_utc_now(disp.utc_at_sync, disp.uptime_at_sync_ms, k_uptime_get());
         struct tm tm;
         nl_local(utc, &disp.tz, &tm);
-        shell_print(sh, "time      %04d-%02d-%02d %02d:%02d:%02d local, utc %u, last reply %lld s ago, replies %u, refused %u%s",
+        shell_print(sh, "time      %04d-%02d-%02d %02d:%02d:%02d local, utc %u, from %s %lld s ago, replies %u, refused %u%s",
                     tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, utc,
-                    (k_uptime_get() - disp.uptime_at_sync_ms) / 1000, replies_ok, replies_bad,
-                    disp.two_hubs ? ", TWO HUBS" : "");
+                    disp.src == NL_SRC_HUB ? "hub" : "RTC", (k_uptime_get() - disp.uptime_at_sync_ms) / 1000,
+                    replies_ok, replies_bad, disp.two_hubs ? ", TWO HUBS" : "");
     } else if (cfg.display) {
         shell_print(sh, "time      no reply yet (refused %u)", replies_bad);
+    }
+    if (rtc_dev) {
+        shell_print(sh, "rtc       %s, reads %u, writes %u, errors %u, last write %s, offsets %s",
+                    rtc_on ? "PCF8563 ready" : "not ready", rtc_reads, rtc_writes, rtc_errors,
+                    rtc_written ? "this start" : "not since the start", have_tz ? "saved" : "not saved");
+    }
+    if (!lux_dev) {
+        shell_print(sh, "bh1750    not used (not ready at start)");
+    } else if (lux_ok) {
+        shell_print(sh, "bh1750    %.1f lx  (%s)", (double)lux, lux_dev == lux_cand[1] ? "i2c30" : "i2c22");
+    } else {
+        shell_print(sh, "bh1750    no value");
     }
     for (size_t i = 0; i < N_AIR; i++) {
         if (!air[i].used) {
@@ -645,8 +774,15 @@ int main(void)
         ow_search(w1, &ow);   // the layout gets the DS18B20 that are there at start
         ow_used = ow.n;
     }
-    LOG_INF("event=devices sht45=%d bme280=%d bme680=%d w1=%s ds18b20=%d layout=0x%04x", air[0].used,
-            air[1].used, air[2].used, w1 ? w1->name : "none", ow_used, layout());
+    for (size_t c = 0; c < ARRAY_SIZE(lux_cand) && !lux_dev; c++) {
+        if (lux_cand[c] && device_is_ready(lux_cand[c]) && sensor_sample_fetch(lux_cand[c]) == 0) {
+            lux_dev = lux_cand[c];
+        }
+    }
+    rtc_on = rtc_dev && device_is_ready(rtc_dev);
+    LOG_INF("event=devices sht45=%d bme280=%d bme680=%d bh1750=%d rtc=%d w1=%s ds18b20=%d layout=0x%04x",
+            air[0].used, air[1].used, air[2].used, lux_dev != NULL, rtc_on, w1 ? w1->name : "none", ow_used,
+            layout());
     if (cfg.battery && battery_init() != 0) {
         cfg.battery = 0;   // no reading: not in the layout
     }
@@ -662,6 +798,7 @@ int main(void)
     LOG_INF("event=address addr=%02X:%02X:%02X:%02X:%02X:%02X", own_addr[0], own_addr[1], own_addr[2], own_addr[3],
             own_addr[4], own_addr[5]);
     for (;;) {
+        rtc_read();
         measure();
         update_display();
         send_measurement();

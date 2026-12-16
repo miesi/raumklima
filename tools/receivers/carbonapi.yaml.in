@@ -1,0 +1,35 @@
+# carbonapi for the local test receivers: the graphite-web render API for Grafana. go-carbon
+# (carbonserver, 127.0.0.1:8080) has its own find/render format, which the Grafana Graphite
+# data source cannot read. start.sh replaces @RUNDIR@.
+listen: "127.0.0.1:8081"          # Grafana data source URL: http://127.0.0.1:8081
+notFoundStatusCode: 200           # empty result, not an error, for a metric without data
+concurency: 100                   # (spelling of carbonapi) parallel requests
+cache:
+  type: "mem"
+  size_mb: 64
+  defaultTimeoutSec: 10           # short: the hub sends each 60 s
+cpus: 0                           # 0 = all
+tz: ""                            # UTC; Grafana shows local time
+graphite:
+  host: ""                        # no own metrics to Carbon
+upstreams:
+  buckets: 10
+  timeouts:
+    find: "2s"
+    render: "10s"
+    connect: "200ms"
+  backendsv2:
+    backends:
+      - groupName: "go-carbon"
+        protocol: "carbonapi_v3_pb"   # protocol of carbonserver
+        lbMethod: "broadcast"
+        maxTries: 1
+        servers:
+          - "http://127.0.0.1:8080"
+logger:
+  - logger: ""
+    file: "@RUNDIR@/carbonapi/carbonapi.log"
+    level: "warn"
+    encoding: "console"
+    encodingTime: "iso8601"
+    encodingDuration: "seconds"

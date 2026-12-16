@@ -74,6 +74,7 @@ static const objdef_t k_objs[] = {
     {RK_OBJ_TEMPERATURE, 2, true, 0.01},
     {RK_OBJ_HUMIDITY, 2, false, 0.01},
     {RK_OBJ_PRESSURE, 3, false, 0.01},
+    {RK_OBJ_ILLUMINANCE, 3, false, 0.01},
     {RK_OBJ_VOLTAGE, 2, false, 0.001},
     {RK_OBJ_MOISTURE, 2, false, 0.01},
     {RK_OBJ_TIMESTAMP, 4, false, 1.0},

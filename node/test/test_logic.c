@@ -34,11 +34,36 @@ int main(void)
           "bars");
 
     // time state: no sync, ok, notice after 3600 s, gone after 24 h
-    CHECK(nl_time_state(false, 0, 100) == NL_TIME_NONE, "never synced");
-    CHECK(nl_time_state(true, 100, 100 + 3599) == NL_TIME_OK, "fresh");
-    CHECK(nl_time_state(true, 100, 100 + 3600) == NL_TIME_NO_HUB, "notice");
-    CHECK(nl_time_state(true, 100, 100 + 86399) == NL_TIME_NO_HUB, "still shown");
-    CHECK(nl_time_state(true, 100, 100 + 86400) == NL_TIME_EXPIRED, "expired");
+    CHECK(nl_time_state(NL_SRC_NONE, 0, 100) == NL_TIME_NONE, "never synced");
+    CHECK(nl_time_state(NL_SRC_HUB, 100, 100 + 3599) == NL_TIME_OK, "fresh");
+    CHECK(nl_time_state(NL_SRC_HUB, 100, 100 + 3600) == NL_TIME_NO_HUB, "notice");
+    CHECK(nl_time_state(NL_SRC_HUB, 100, 100 + 86399) == NL_TIME_NO_HUB, "still shown");
+    CHECK(nl_time_state(NL_SRC_HUB, 100, 100 + 86400) == NL_TIME_EXPIRED, "expired");
+    // time from the PCF8563 (README "Real-time clock"): shown with "RTC", it does not expire
+    CHECK(nl_time_state(NL_SRC_RTC, 100, 100 + 200000) == NL_TIME_RTC, "rtc");
+
+    // read the PCF8563: at start (no time), and when the last time is 3600 s old
+    CHECK(nl_rtc_read_due(NL_SRC_NONE, 0, 5), "read at start");
+    CHECK(!nl_rtc_read_due(NL_SRC_HUB, 100, 100 + 3599), "hub fresh: no read");
+    CHECK(nl_rtc_read_due(NL_SRC_HUB, 100, 100 + 3600), "hub old: read");
+    CHECK(!nl_rtc_read_due(NL_SRC_RTC, 100, 100 + 3599) && nl_rtc_read_due(NL_SRC_RTC, 100, 100 + 3600),
+          "rtc: read again each hour");
+    // write the PCF8563: first reply after the start, then at most once per hour
+    CHECK(nl_rtc_write_due(false, 0, 10), "first write");
+    CHECK(!nl_rtc_write_due(true, 10, 10 + 3599) && nl_rtc_write_due(true, 10, 10 + 3600), "once per hour");
+
+    // calendar fields (UTC) to seconds and back, for the PCF8563 (years 2000..2099)
+    struct tm c = {.tm_year = 126, .tm_mon = 11, .tm_mday = 16, .tm_hour = 21};
+    CHECK(nl_utc_from_tm(&c) == 1797454800, "2026-12-16 21:00 %lld", (long long)nl_utc_from_tm(&c));
+    struct tm c0 = {.tm_year = 100, .tm_mon = 0, .tm_mday = 1};
+    CHECK(nl_utc_from_tm(&c0) == 946684800, "2000-01-01");
+    struct tm c1 = {.tm_year = 199, .tm_mon = 11, .tm_mday = 31, .tm_hour = 23, .tm_min = 59, .tm_sec = 59};
+    CHECK(nl_utc_from_tm(&c1) == 4102444799LL, "2099-12-31");
+    struct tm back;
+    nl_utc_to_tm(1797454800, &back);
+    CHECK(back.tm_year == 126 && back.tm_mon == 11 && back.tm_mday == 16 && back.tm_hour == 21 && back.tm_min == 0,
+          "back %d-%d-%d %d", back.tm_year, back.tm_mon, back.tm_mday, back.tm_hour);
+    CHECK(nl_utc_valid(1797454800) && !nl_utc_valid(946684800), "plausible: 2026 yes, 2000 no");
 
     // local time: utc + offset, the change at next_utc (CEST start 2026-03-29 01:00 UTC)
     rk_time_t t = {.utc = 1774745000, .off_min = 60, .next_utc = 1774746000, .next_off_min = 120};
@@ -58,7 +83,7 @@ int main(void)
 
     // framebuffer: LSB = left pixel, 1 = white (ls0xx format)
     uint8_t buf[16 / 8 * 4];
-    fb_t f = {buf, 16, 4};
+    fb_t f = {buf, 16, 4, FB_ROWS_LSB_WHITE1};
     fb_clear(&f);
     CHECK(buf[0] == 0xFF && buf[7] == 0xFF, "clear white");
     fb_px(&f, 0, 0, true);
@@ -72,11 +97,33 @@ int main(void)
     font_data[('A' - 32) * 2 + 0] = 0x01;
     font_data[('A' - 32) * 2 + 1] = 0x80;
     uint8_t b2[8 / 8 * 8];
-    fb_t g = {b2, 8, 8};
+    fb_t g = {b2, 8, 8, FB_ROWS_LSB_WHITE1};
     fb_font_t ft = {font_data, 2, 8};
     fb_clear(&g);
     CHECK(fb_text(&g, &ft, 1, 0, "A") == 3, "end x");
     CHECK(fb_get(&g, 1, 0) && fb_get(&g, 2, 7) && !fb_get(&g, 1, 7) && !fb_get(&g, 2, 0), "glyph pixels");
+    // scale 2: each font pixel is 2 x 2
+    uint8_t b3[8 / 8 * 16];
+    fb_t g2 = {b3, 8, 16, FB_ROWS_LSB_WHITE1};
+    fb_clear(&g2);
+    CHECK(fb_text_scaled(&g2, &ft, 0, 0, "A", 2) == 4, "scaled end x");
+    CHECK(fb_get(&g2, 0, 0) && fb_get(&g2, 1, 1) && !fb_get(&g2, 0, 2) && fb_get(&g2, 2, 14) && fb_get(&g2, 3, 15),
+          "scaled pixels");
+
+    // SSD16xx format: 8 pixels on top of each other in one byte, bit 7 = top, 1 = black
+    uint8_t vb[16 * 16 / 8];
+    fb_t v = {vb, 16, 16, FB_VTILED_MSB_BLACK1};
+    CHECK(fb_size(&v) == 32, "size %d", fb_size(&v));
+    fb_clear(&v);
+    CHECK(vb[0] == 0x00 && vb[31] == 0x00, "clear: 0 = white");
+    fb_px(&v, 0, 0, true);    // byte 0, bit 7
+    fb_px(&v, 3, 9, true);    // byte (9 / 8) * 16 + 3 = 19, bit 7 - 1 = 6
+    fb_px(&v, 15, 7, true);   // byte 15, bit 0
+    CHECK(vb[0] == 0x80 && vb[19] == 0x40 && vb[15] == 0x01, "vtiled %02x %02x %02x", vb[0], vb[19], vb[15]);
+    CHECK(fb_get(&v, 3, 9) && !fb_get(&v, 3, 8), "vtiled get");
+    fb_px(&v, 3, 9, false);
+    CHECK(vb[19] == 0x00, "vtiled white");
+    CHECK(fb_size(&f) == 8, "rows size");
 
     printf("%s (%d failures)\n", fails ? "FAILED" : "all tests passed", fails);
     return fails ? 1 : 0;

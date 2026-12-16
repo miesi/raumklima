@@ -12,14 +12,34 @@ int nl_batt_pct(int mv);
 // bars of the battery symbol: 0..4, one for each 25 %, rounded up
 int nl_batt_bars(int pct);
 
+// source of the shown time (README "Real-time clock")
+typedef enum {
+    NL_SRC_NONE,       // no time
+    NL_SRC_HUB,        // time reply of the hub
+    NL_SRC_RTC,        // PCF8563
+} nl_src_t;
+
 typedef enum {
     NL_TIME_NONE,      // never a time reply
     NL_TIME_OK,        // last reply less than 3600 s ago
     NL_TIME_NO_HUB,    // 3600 s .. 24 h: show the time and the notice "no hub"
     NL_TIME_EXPIRED,   // more than 24 h: do not show the time
+    NL_TIME_RTC,       // time from the PCF8563: show it with the notice "RTC", it does not expire
 } nl_time_state_t;
 
-nl_time_state_t nl_time_state(bool synced, int64_t sync_s, int64_t now_s);
+// sync_s: uptime (s) of the last time reply or of the last read of the PCF8563
+nl_time_state_t nl_time_state(nl_src_t src, int64_t sync_s, int64_t now_s);
+
+// read the PCF8563: no time yet, or the last time (hub or PCF8563) is 3600 s old
+bool nl_rtc_read_due(nl_src_t src, int64_t sync_s, int64_t now_s);
+// write the time of the hub into the PCF8563: first reply after the start, then once per hour
+bool nl_rtc_write_due(bool written, int64_t written_s, int64_t now_s);
+
+// calendar fields (UTC, tm_year = year - 1900) to seconds since 1970 and back
+int64_t nl_utc_from_tm(const struct tm *t);
+void nl_utc_to_tm(uint32_t utc, struct tm *out);
+// plausible time of the PCF8563 (not the reset value): 2026-01-01 .. 2099
+bool nl_utc_valid(int64_t utc);
 
 // UTC now (ms, s) from the UTC of the last reply and the uptime (ms) at that reply and now.
 // The hub sends whole seconds (truncated), thus the reply time is taken as utc_at_sync + 0.5 s.

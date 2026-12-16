@@ -50,20 +50,25 @@ of the object IDs, as BTHome requires):
 | temperature | 0x02 | sint16, 0.01 degrees C | SHT4x, BME280, BME680, then the DS18B20 |
 | humidity | 0x03 | uint16, 0.01 % | SHT4x, BME280, BME680 |
 | pressure | 0x04 | uint24, 0.01 hPa | BME280, BME680 |
+| illuminance | 0x05 | uint24, 0.01 lx | BH1750 |
 | voltage | 0x0C | uint16, 0.001 V | node with a battery |
 | moisture | 0x14 | uint16, 0.01 % | Chirp |
 | layout | 0xF0 | uint16, bit mask | always, as the last object |
 
 - The layout object tells the hub which sensors the node has. Thus the hub knows the sensor
   of each position. Bits: 0 = SHT4x, 1 = BME280, 2 = BME680, 4 and 5 = number of DS18B20
-  (0 to 3), 6 = battery and voltage, 7 = Chirp, 15 = the node wants a time reply (it has a
+  (0 to 3), 6 = battery and voltage, 7 = Chirp, 8 = BH1750 (2026-12-16), 15 = the node wants
+  a time reply (it has a
   display; version 1, "Time reply"). Bit 15 is a flag, not a sensor. BTHome calls the object ID 0xF0 "device type
   id". We use it for the layout. This is our rule, not a BTHome rule.
 - Only the sensors in the layout have positions. Example: layout `0x0023` (SHT4x, BME280, 2
   DS18B20) gives 4 temperatures: SHT4x, BME280, DS18B20 1, DS18B20 2.
 - The DS18B20 are in the order of their ROM ID, from low to high.
 - A sensor that is in the layout but has no value sends the "no value" marker: `0x7FFF`
-  (2 bytes), `0xFFFFFF` (pressure), `0xFF` (battery). Thus the positions do not move.
+  (2 bytes), `0xFFFFFF` (pressure, illuminance), `0xFF` (battery). Thus the positions do not
+  move.
+- Illuminance (2026-12-16): VERIFIED with bthome.io/format (2026-12-16): object 0x05,
+  uint24, factor 0.01, unit lx. The highest value is 167772.14 lx; 0xFFFFFF is "no value".
 - The BME680 gas resistance is not sent in version 0: BTHome has no object for it, and the
   node has no BSEC.
 - The water level (TMAG5273) comes with the indoor node. Its object ID is not decided.
@@ -96,7 +101,8 @@ of the object IDs, as BTHome requires):
   - BME280 and BME680: `<name>_bme280.temperature_c`, `.humidity_pct`, `.pressure_hpa`, the
     same with `_bme680`.
   - DS18B20: `<name>_ow1.temperature_c` to `<name>_ow3.temperature_c`.
-  - Others: `<name>.battery_pct`, `<name>.voltage_v`, `<name>.moisture_pct`.
+  - Others: `<name>.battery_pct`, `<name>.voltage_v`, `<name>.moisture_pct`,
+    `<name>.illuminance_lx` (BH1750).
   - States: `<name>.rssi_dbm`, `<name>.counter`.
 - No packet for 10 minutes: warning. No packet for 30 minutes: alarm (Thomas, 2026-11-30).
 - A packet from an address that is not registered: the hub records the address once in

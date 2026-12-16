@@ -32,13 +32,54 @@ int nl_batt_bars(int pct)
     return pct <= 0 ? 0 : pct >= 100 ? 4 : (pct + 24) / 25;
 }
 
-nl_time_state_t nl_time_state(bool synced, int64_t sync_s, int64_t now_s)
+nl_time_state_t nl_time_state(nl_src_t src, int64_t sync_s, int64_t now_s)
 {
-    if (!synced) {
+    if (src == NL_SRC_NONE) {
         return NL_TIME_NONE;
+    }
+    if (src == NL_SRC_RTC) {
+        return NL_TIME_RTC;
     }
     int64_t age = now_s - sync_s;
     return age < NO_HUB_S ? NL_TIME_OK : age < EXPIRE_S ? NL_TIME_NO_HUB : NL_TIME_EXPIRED;
+}
+
+bool nl_rtc_read_due(nl_src_t src, int64_t sync_s, int64_t now_s)
+{
+    return src == NL_SRC_NONE || now_s - sync_s >= NO_HUB_S;
+}
+
+bool nl_rtc_write_due(bool written, int64_t written_s, int64_t now_s)
+{
+    return !written || now_s - written_s >= NO_HUB_S;
+}
+
+// days since 1970-01-01 of a date (proleptic Gregorian; H. Hinnant, "days_from_civil")
+static int64_t days_from_civil(int64_t y, unsigned m, unsigned d)
+{
+    y -= m <= 2;
+    int64_t era = (y >= 0 ? y : y - 399) / 400;
+    unsigned yoe = (unsigned)(y - era * 400);
+    unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + (int64_t)doe - 719468;
+}
+
+int64_t nl_utc_from_tm(const struct tm *t)
+{
+    int64_t days = days_from_civil(t->tm_year + 1900, (unsigned)t->tm_mon + 1, (unsigned)t->tm_mday);
+    return days * 86400 + t->tm_hour * 3600 + t->tm_min * 60 + t->tm_sec;
+}
+
+void nl_utc_to_tm(uint32_t utc, struct tm *out)
+{
+    time_t t = (time_t)utc;
+    gmtime_r(&t, out);
+}
+
+bool nl_utc_valid(int64_t utc)
+{
+    return utc >= 1767225600 && utc <= 4102444799LL;   // 2026-01-01 .. 2099-12-31
 }
 
 int64_t nl_utc_ms(uint32_t utc_at_sync, int64_t uptime_at_sync_ms, int64_t uptime_now_ms)

@@ -13,8 +13,8 @@ Guidance for Claude Code in `node/`. The rules for the whole repository are in
   SAMD11 sends console data only while DTR is set: `../tools/serial_run.py --dtr`.
 - More than one XIAO on USB (2026-12-05): `pyocd list` shows the probe IDs, `tools/flash.sh
   <probe ID>` flashes one. The console port name has the same ID:
-  `/dev/cu.usbmodem<ID>3`. Node 1 `balkon`: 1CD31F3E. Node 2 `bad` (display, battery):
-  4AF6B066.
+  `/dev/cu.usbmodem<ID>3`. Node 1 `balkon`: 1CD31F3E (defective since 2026-12-16, deleted on
+  the hub). Node 2 `bad` (e-paper, Logger HAT, battery): 4AF6B066.
 - Host test of the node logic: `tools/test_host.sh`.
 - Say before you flash a node.
 

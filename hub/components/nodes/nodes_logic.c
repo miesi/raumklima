@@ -36,6 +36,9 @@ static int positions(uint16_t layout, uint8_t id, const char **suf, int max)
     if (id == RK_OBJ_MOISTURE && (layout & RK_LAYOUT_CHIRP) && k < max) {
         suf[k++] = "";
     }
+    if (id == RK_OBJ_ILLUMINANCE && (layout & RK_LAYOUT_BH1750) && k < max) {
+        suf[k++] = "";
+    }
     return k;
 }
 
@@ -54,6 +57,8 @@ static const char *quantity(uint8_t id)
         return "voltage_v";
     case RK_OBJ_MOISTURE:
         return "moisture_pct";
+    case RK_OBJ_ILLUMINANCE:
+        return "illuminance_lx";
     default:
         return NULL;
     }

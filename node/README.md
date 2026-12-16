@@ -41,33 +41,65 @@ plan is in `../docs/plan.md`.
   the saved counter. It saves the counter each 1000 measurements.
 - A node without a key does not send.
 
-## Hardware of node 2 (2026-12-05)
+## Hardware of node 2 "bad" (2026-12-16)
 
-- Seeed XIAO nRF54L15 with a LiPo cell on the battery pads of the board.
-- BME280 on D4/D5 as node 1 (2026-12-05: works without the breadboard; with it, the I2C bus
-  did not answer).
-- DS2482-100 with 2 x DS18B20 on the second I2C bus `i2c30`: D12 (SDA, P0.04) and D11 (SCL,
-  P0.03), pads on the back. The Zephyr DS2484 driver operates it: it uses only commands that
-  the DS2482-100 also has (VERIFIED: `zephyr/drivers/w1/w1_ds2484.c`; test 2026-12-05: 2
-  DS18B20, 18.00 and 21.50 degrees C, on the hub as `bad_ow1`, `bad_ow2`).
-- Both I2C buses have all sensors in the devicetree. The node uses the first ready sensor
-  of each type and the first ready 1-Wire master. `rk status` shows the bus.
-- Sharp Memory Display 1.3 inch, sold as "168 x 144" (Thomas, 2026-11-26). The panel is 144
-  pixels wide and has 168 lines (VERIFIED 2026-12-05: with 168 wide, text was random dots;
-  with 144 x 168 it is readable). Zephyr driver `sharp,ls0xx`,
-  type LS013B7DH05 in its list, VERIFIED: `dts/bindings/display/sharp,ls0xx.yaml`):
+Changed on 2026-12-16 (Thomas): the Sharp memory display is removed. Node 2 now has a Waveshare
+1.54 inch e-paper display and a Seeed XIAO Logger HAT. Node 1 "balkon" is defective and deleted
+on the hub.
+
+- Seeed XIAO nRF54L15 with a LiPo cell on the battery pads of the XIAO (not on the HAT).
+- Seeed XIAO Logger HAT (SKU 114993446) on D4/D5 (`i2c22`): SHT40 (0x44), BH1750 (0x23),
+  PCF8563 real-time clock (0x51). VERIFIED: Seeed datasheet of the HAT (PCF8563, SHT40, BH1750)
+  and `i2c scan` 2026-12-16 (0x23, 0x44, 0x51, 0x76).
+  - In the Seeed design, D10 supplies the SHT40, the BH1750 and the battery divider of the HAT
+    (VERIFIED: github.com/potblitd/XIAO-log, README). On node 2, Thomas changed this to D9,
+    thus D10 is free for MOSI of the display. The node sets D9 high at start (GPIO hog).
+    ASSUMPTION: high = on (the GPIO supplies the sensors).
+  - The PCF8563 is always on (3V3). Its interrupt output goes to D0 (not used).
+  - The battery divider of the HAT goes to D1 (A1). Not used: the cell is on the XIAO, and the
+    node measures it with the divider of the XIAO.
+- BME680 on D4/D5 (0x76). DS2482-100 with 2 DS18B20 on `i2c30` (D12/D11, see below).
+- Waveshare 1.54 inch e-paper V2 (rev 2.1), 200 x 200 pixels, 4-wire SPI. ASSUMPTION: the
+  controller is the SSD1681 (Zephyr example `waveshare_epaper_gdeh0154a07`: SSD1681, 200 x 200).
 
 | Display pin | XIAO | nRF54L15 | Function |
 |---|---|---|---|
-| SCLK | D8 | P2.01 | SPI clock, `spi00` of the board |
-| MOSI (DI) | D10 | P2.02 | SPI data |
-| CS | D3 | P1.07 | chip select, active high |
-| EXTIN | D2 | P1.06 | VCOM toggle from the node (driver thread, 1 Hz) |
-| EXTMD | 3V3 | - | VCOM through EXTIN |
-| DISP | 3V3 | - | display always on |
+| DIN | D10 | P2.02 | MOSI of `spi00` |
+| CLK | D8 | P2.01 | SCK of `spi00` |
+| CS | D2 | P1.06 | chip select, active low |
+| DC | D3 | P1.07 | data/command |
+| RST | D6 | P2.08 | reset, active low |
+| BUSY | D7 | P2.07 | busy, active high |
+
+- The display has no data line to the node. `spi00` has no MISO: D9 (P2.04, MISO in the board
+  file) is the HAT supply.
+- D6/D7 are free: the console uses the SAMD11 (`uart20`), not D6/D7.
+- Second I2C bus `i2c30`: D12 (SDA, P0.04) and D11 (SCL, P0.03), pads on the back of the
+  XIAO. DS2482-100 with 2 DS18B20. The Zephyr DS2484 driver operates it: it uses only commands
+  that the DS2482-100 also has (VERIFIED: `zephyr/drivers/w1/w1_ds2484.c`; test 2026-12-05).
+- Both I2C buses have all sensors in the devicetree. The node uses the first ready sensor
+  of each type and the first ready 1-Wire master. `rk status` shows the bus.
 
 VERIFIED: D-pin to port mapping in `boards/seeed/xiao_nrf54l15/seeed_xiao_connector.dtsi`,
 `spi00` pins in `xiao_nrf54l15-pinctrl.dtsi` (NCS v3.4.3).
+
+## Light (BH1750)
+
+- One measurement each interval, one-time mode, high resolution (Zephyr driver default).
+- Radio: illuminance (0x05, 0.01 lx) with layout bit 8 (`../protocol/README.md`). Without a
+  ready BH1750 at start: not in the layout.
+
+## Real-time clock (PCF8563)
+
+- The PCF8563 keeps UTC. The node writes the time of the hub into it: at the first time reply
+  after the start, then at most once per hour.
+- The node saves the offsets of the last time reply (offset now, next change, offset after it)
+  in the settings (`rk/tz`), only when they change.
+- At start, and when the last time reply is older than 3600 s: the node reads the PCF8563. A
+  valid time (no voltage-low flag; the driver gives -ENODATA) with the saved offsets gives the
+  shown time. The status line shows "RTC". A time from the PCF8563 does not expire.
+- A time reply of the hub always has priority over the PCF8563.
+- Without a PCF8563: as before (README "Display": "no hub" after 3600 s, no time after 24 h).
 
 ## One firmware for all nodes
 
@@ -99,21 +131,36 @@ VERIFIED: D-pin to port mapping in `boards/seeed/xiao_nrf54l15/seeed_xiao_connec
 
 ## Display
 
-- Drawing: own framebuffer `src/fb.c` (host test), written with `display_write()` of the
-  ls0xx driver. Format: one line after the other, least significant bit = left pixel,
-  1 = white. The Zephyr character framebuffer (CFB) gave only random dots (2026-12-05); its
-  fonts (10x16, 15x24, 20x32) are used.
-- Layout (144 x 168 pixels, portrait):
-  - line 1: time HH:MM (large); on the right a battery symbol with 4 bars and the percent.
-  - line 2: date DD.MM.YYYY.
-  - then the values: one air sensor (SHT4x, else BME280, else BME680): temperature and
-    humidity; pressure; the DS18B20, one in each line.
-  - last line: status (no time, no hub, two hubs).
-- Update: each minute, or each second with `rk seconds on` (for the measurement of the power
-  consumption, `../docs/plan.md`).
-- Time: only after a time reply of the hub (`../protocol/README.md`, "Time reply"). No reply
-  for 3600 s: the notice "no hub". After 24 h without a reply, the node does not show the time
-  (`../docs/plan.md`).
+- Drawing: own framebuffer `src/fb.c` (host test) and `display_write()`. The Zephyr character
+  framebuffer (CFB) gave only random dots on the Sharp display (2026-12-05); its fonts (10x16,
+  15x24, 20x32) are used. The time can be drawn with each pixel doubled (40x64).
+- Framebuffer format from `display_get_capabilities()` at start (`fb.c` has both, host test):
+  - Sharp ls0xx: one row after the other, least significant bit = left pixel, 1 = white
+    (VERIFIED 2026-12-05 with `rk lcdtest drv`).
+  - SSD16xx: `PIXEL_FORMAT_MONO10` (1 = black), `SCREEN_INFO_MONO_VTILED` (one byte = 8
+    pixels on top of each other, byte index = (y / 8) x width + x), `SCREEN_INFO_MONO_MSB_FIRST`
+    (bit 7 = the top pixel). VERIFIED: `zephyr/drivers/display/ssd16xx.c`,
+    `ssd16xx_get_capabilities()`. ASSUMPTION: the meaning of VTILED and MSB_FIRST as written
+    here (`include/zephyr/drivers/display.h`); the test on the panel shows it.
+- Layout (200 x 200 pixels, e-paper):
+  - time HH:MM, 40x64 pixels for each character (full width).
+  - date DD.MM.YYYY on the left, battery symbol with 4 bars and the percent on the right.
+  - one air sensor (SHT4x, else BME280, else BME680): temperature and humidity (15x24).
+  - pressure and light (10x16).
+  - the DS18B20, two in each line (10x16).
+  - last line: status (no time, no hub, RTC, two hubs).
+- A display less than 200 pixels wide (Sharp, 144 x 168): time 20x32, other lines as before.
+- Update of an e-paper display (`SCREEN_INFO_EPD`):
+  - Only when the picture changes (compared with the last written picture).
+  - Partial refresh (devicetree profile `partial`). Each 30th refresh and the first one is a
+    full refresh (`display_blanking_on()`, write, `display_blanking_off()`), against ghost
+    images. ASSUMPTION: 30 is sufficient (Waveshare: full refresh after some partial
+    refreshes; test on the panel).
+  - `rk seconds on` has no effect: an e-paper display does not refresh each second.
+- Update of the Sharp display: each minute, or each second with `rk seconds on`.
+- Time: from the hub (`../protocol/README.md`, "Time reply") or from the PCF8563 (README
+  "Real-time clock"). No reply for 3600 s and no PCF8563: the notice "no hub". After 24 h
+  without a reply and without a PCF8563, the node does not show the time (`../docs/plan.md`).
 - Battery symbol: frame with a contact, 4 bars (one bar for each 25 %, rounded up). Battery
   off: no symbol.
 
@@ -151,11 +198,22 @@ VERIFIED: D-pin to port mapping in `boards/seeed/xiao_nrf54l15/seeed_xiao_connec
 - 2026-12-05, node 2: battery 3704 mV to 3722 mV with USB connected (not measured with a
   meter). Time reply: received 57 ms to 196 ms after the first packet; time error +-0.5 s.
 
+- 2026-12-16, node 2 with the Logger HAT and the e-paper display (VERIFIED, console and hub):
+  - start: `bh1750=1 rtc=1`, layout `0x8165` (SHT4x, BME680, 2 DS18B20, battery, BH1750,
+    wants time). Display: `epd=1 format=1` (SSD16xx format from the capabilities).
+  - BH1750 28.3 lx; on the hub `bad.illuminance_lx` 28.33.
+  - PCF8563 new: "Clock integrity failed" (-ENODATA) until the first time reply. Then
+    `rtc_written`, offsets saved.
+  - Restart: `event=rtc_time utc=1797455738 tz=saved` 0.6 s after the start (Mac clock
+    1797455736 .. 1797455744), the time reply of the hub 133 ms after the first packet.
+  - Not tested: the picture on the panel (orientation, bit order), the partial refresh against
+    ghost images, D9 as the supply of the HAT (the sensors answered before D9 was set too).
+
 ## Console (Zephyr shell)
 
 | Command | Function |
 |---|---|
-| `rk status` | address, key set yes/no, counter, interval, sensors, last values |
+| `rk status` | address, key set yes/no, counter, interval, sensors, last values, time source (hub or RTC), PCF8563 reads/writes, e-paper refreshes |
 | `rk key <32 hex characters>` | set the key (from `node add` on the hub) |
 | `rk interval <s>` | set the measurement interval |
 | `rk send` | measure and send now |
@@ -164,7 +222,7 @@ VERIFIED: D-pin to port mapping in `boards/seeed/xiao_nrf54l15/seeed_xiao_connec
 | `rk battery on\|off` | battery measurement on or off (saved) |
 | `rk seconds on\|off` | display each second or each minute (saved) |
 | `rk capacity <mAh>` | capacity of the cell (saved) |
-| `rk lcdtest white\|black\|stripes\|drv\|resume [rev] [cslow]` | display diagnosis: raw commands past the driver (`drv`: through the driver); stops the redraw until `resume` |
+| `rk lcdtest white\|black\|stripes\|drv\|resume [rev] [cslow]` | Sharp display diagnosis (only with `sharp_lcd` in the devicetree): raw commands past the driver (`drv`: through the driver); stops the redraw until `resume` |
 | `i2c scan i2c@c8000` | devices on the sensor bus (Zephyr I2C shell) |
 
 ## Test

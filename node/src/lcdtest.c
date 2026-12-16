@@ -11,6 +11,9 @@
 
 #include "display.h"
 
+// only with the Sharp display in the devicetree (node 2 has an e-paper display since 2026-12-16)
+#if DT_NODE_EXISTS(DT_NODELABEL(sharp_lcd))
+
 #define LCD DT_NODELABEL(sharp_lcd)
 #define W_BYTES (DT_PROP(LCD, width) / 8)
 #define LINES DT_PROP(LCD, height)
@@ -100,3 +103,5 @@ static int cmd_lcdtest(const struct shell *sh, size_t argc, char **argv)
 
 SHELL_SUBCMD_ADD((rk), lcdtest, NULL, "<white|black|stripes|drv|resume> [rev] [cslow]  display test",
                  cmd_lcdtest, 2, 2);
+
+#endif   // sharp_lcd

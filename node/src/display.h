@@ -1,8 +1,9 @@
 #pragma once
-// Sharp memory display, 144 x 168 (README "Display").
+// Display of the node: e-paper (SSD16xx) or Sharp memory display (README "Display").
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "nodelogic.h"
 #include "rk_bthome.h"
 
 #define DISP_OW_MAX 3
@@ -13,11 +14,13 @@ typedef struct {
     float t, rh;
     bool p_ok;
     float p_hpa;
+    bool lux_ok;               // BH1750
+    float lux;
     int n_ow;
     bool ow_ok[DISP_OW_MAX];
     float ow_t[DISP_OW_MAX];
-    bool synced;               // a time reply was received
-    uint32_t utc_at_sync;
+    nl_src_t src;              // source of the time: none, hub, PCF8563
+    uint32_t utc_at_sync;      // UTC of the last time reply or PCF8563 read
     int64_t uptime_at_sync_ms;
     rk_time_t tz;
     bool two_hubs;             // replies from 2 hub addresses in one scan
@@ -28,5 +31,7 @@ int display_start(bool seconds);
 void display_set_seconds(bool seconds);
 // new values: copied, the display shows them at once
 void display_update(const disp_data_t *d);
+// e-paper refreshes since the start
+void display_stats(uint32_t *full, uint32_t *partial);
 // stop or restart the redraw (src/lcdtest.c)
 void display_hold(bool hold);

@@ -53,6 +53,15 @@ int main(void)
     rk_obj_t f[] = {{RK_OBJ_TEMPERATURE, 0, true, 21.0}, {RK_OBJ_TEMPERATURE, 1, true, 20.0}, {RK_OBJ_HUMIDITY, 0, true, 50}};
     n = nodes_metrics("x", f, 3, m, 16);
     CHECK(n == 3 && strcmp(m[1].key, "x_ow1.temperature_c") == 0, "no layout: %d", n);
+    // logger HAT: SHT4x, BH1750 (bit 8), battery
+    rk_obj_t g[] = {{RK_OBJ_BATTERY, 0, true, 70}, {RK_OBJ_TEMPERATURE, 0, true, 22.0}, {RK_OBJ_HUMIDITY, 0, true, 50},
+                    {RK_OBJ_ILLUMINANCE, 0, true, 321.5}, {RK_OBJ_VOLTAGE, 0, true, 3.9},
+                    {RK_OBJ_LAYOUT, 0, true, 0x141}};
+    n = nodes_metrics("bad", g, 6, m, 16);
+    CHECK(n == 5 && strcmp(m[3].key, "bad.illuminance_lx") == 0 && m[3].value == 321.5f, "BH1750: %d %s", n,
+          n > 3 ? m[3].key : "");
+    rk_obj_t g2[] = {{RK_OBJ_TEMPERATURE, 0, true, 22.0}, {RK_OBJ_ILLUMINANCE, 0, true, 5}, {RK_OBJ_LAYOUT, 0, true, 0x01}};
+    CHECK(nodes_metrics("x", g2, 3, m, 16) == -1, "illuminance without bit 8");
     // buffer too small
     CHECK(nodes_metrics("x", a, 11, m, 3) == -1, "max");
     (void)k;

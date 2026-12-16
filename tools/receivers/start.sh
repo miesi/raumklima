@@ -2,10 +2,11 @@
 # Start the local test receivers for the hub as the normal user (no root, no launchd):
 #   go-carbon  Graphite plaintext, TCP+UDP 2003, HTTP read API 127.0.0.1:8080
 #   rsyslogd   RFC 5424 syslog, UDP 1516 (RFC 5426) and TCP 1516 (RFC 6587)
-# Usage: tools/receivers/start.sh [carbon|syslog|all]   default: all
+#   carbonapi  graphite-web render API for Grafana, 127.0.0.1:8081 (reads go-carbon)
+# Usage: tools/receivers/start.sh [carbon|syslog|api|all]   default: all
 # Runtime data, logs and pid files go to <repo>/.receivers/ (git-ignored).
-# Overrides: GO_CARBON (binary), RSYSLOGD (binary), RSYSLOG_MODDIR (module dir),
-#            RECEIVERS_RUNDIR (runtime dir).
+# Overrides: GO_CARBON (binary), CARBONAPI (binary), RSYSLOGD (binary),
+#            RSYSLOG_MODDIR (module dir), RECEIVERS_RUNDIR (runtime dir).
 set -u
 
 HERE="$(cd "$(dirname "$0")" && pwd)"                 # tools/receivers
@@ -13,6 +14,8 @@ REPO="$(cd "$HERE/../.." && pwd)"                     # repository root
 RUNDIR="${RECEIVERS_RUNDIR:-$REPO/.receivers}"
 # go-carbon is built in a sibling checkout: <repo>/../go-carbon/go-carbon
 GO_CARBON="${GO_CARBON:-$REPO/../go-carbon/go-carbon}"
+# carbonapi likewise: <repo>/../carbonapi/carbonapi (go build -o carbonapi ./cmd/carbonapi)
+CARBONAPI="${CARBONAPI:-$REPO/../carbonapi/carbonapi}"
 # Homebrew puts rsyslogd in sbin, which is not always on PATH
 RSYSLOGD="${RSYSLOGD:-$(command -v rsyslogd || echo /opt/homebrew/sbin/rsyslogd)}"
 what="${1:-all}"
@@ -46,6 +49,19 @@ start_carbon() {
     else echo "go-carbon died, see $RUNDIR/carbon/stdout.log and go-carbon.log"; return 1; fi
 }
 
+start_api() {
+    local pidf="$RUNDIR/carbonapi/carbonapi.pid"
+    [ -x "$CARBONAPI" ] || { echo "carbonapi binary not found: $CARBONAPI (set CARBONAPI)"; return 1; }
+    mkdir -p "$RUNDIR/carbonapi"
+    if running "$pidf"; then echo "carbonapi already running, pid $(cat "$pidf")"; return 0; fi
+    render "$HERE/carbonapi.yaml.in" "$RUNDIR/carbonapi.yaml"
+    nohup "$CARBONAPI" -config "$RUNDIR/carbonapi.yaml" >>"$RUNDIR/carbonapi/stdout.log" 2>&1 </dev/null &
+    echo $! >"$pidf"
+    sleep 1
+    if running "$pidf"; then echo "carbonapi started, pid $(cat "$pidf")"
+    else echo "carbonapi died, see $RUNDIR/carbonapi/stdout.log"; return 1; fi
+}
+
 start_syslog() {
     local pidf="$RUNDIR/rsyslog/rsyslogd.pid" modopt=()
     [ -x "$RSYSLOGD" ] || { echo "rsyslogd not found: $RSYSLOGD (set RSYSLOGD)"; return 1; }
@@ -72,12 +88,13 @@ rc=0
 case "$what" in
     carbon) start_carbon || rc=1 ;;
     syslog) start_syslog || rc=1 ;;
-    all)    start_carbon || rc=1; start_syslog || rc=1 ;;
-    *)      echo "usage: $0 [carbon|syslog|all]"; exit 2 ;;
+    api)    start_api || rc=1 ;;
+    all)    start_carbon || rc=1; start_syslog || rc=1; start_api || rc=1 ;;
+    *)      echo "usage: $0 [carbon|syslog|api|all]"; exit 2 ;;
 esac
 
 # Show what is listening, so a port clash is visible right away.
 echo "listening sockets:"
-lsof -nP -iTCP:2003 -iTCP:8080 -iTCP:1516 -sTCP:LISTEN -iUDP:2003 -iUDP:1516 2>/dev/null \
-    | awk 'NR == 1 || /go-carbon|rsyslogd/'
+lsof -nP -iTCP:2003 -iTCP:8080 -iTCP:8081 -iTCP:1516 -sTCP:LISTEN -iUDP:2003 -iUDP:1516 2>/dev/null \
+    | awk 'NR == 1 || /go-carbon|rsyslogd|carbonapi/'
 exit $rc

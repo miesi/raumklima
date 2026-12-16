@@ -12,7 +12,8 @@ for its code: `hub/CLAUDE.md` (ESP-IDF), `node/CLAUDE.md` (nRF Connect SDK).
 | `protocol/` | radio protocol between node and hub: `README.md` (spec), shared C code, host test `protocol/test.sh` |
 | `docs/plan.md` | system plan: nodes, radio, more than one hub, KNX |
 | `hub/docs/plan.md` | hub plan and test results |
-| `tools/receivers/` | local test receivers on the Mac (go-carbon, rsyslogd, `knx_listen.py`) |
+| `tools/receivers/` | local test receivers on the Mac (go-carbon, carbonapi, rsyslogd, `knx_listen.py`): `start.sh` / `stop.sh` |
+| `tools/grafana/` | Grafana dashboard `dashboards/raumklima.json` and `install.sh` (file provisioning into the Homebrew Grafana, data source = carbonapi 127.0.0.1:8081) |
 | `tools/serial_run.py` | serial console helper for agents (`idf.py monitor` is interactive) |
 
 `../knxToDbWriter` is a different repository. A different agent works on it (test suite,
