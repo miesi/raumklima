@@ -309,6 +309,7 @@ static void after_cycle(sensor_inst_t *s)
     }
 }
 
+// table text of components/ui/ui_table.h: one row per probe, temperature aligned at the point
 static void detail(sensor_inst_t *s, char *buf, size_t len)
 {
     ctx_t *c = s->ctx;
@@ -324,11 +325,11 @@ static void detail(sensor_inst_t *s, char *buf, size_t len)
         char rom[OW_ROM_STR_LEN];
         ow_rom_str(p->rom, rom);
         if (ow_family(p->rom) != OW_FAMILY_DS18B20) {
-            o += snprintf(buf + o, len - o, "%-19s family %02x\n", p->name, ow_family(p->rom));
+            o += snprintf(buf + o, len - o, "%s\tfamily %02x\n", p->name, ow_family(p->rom));
         } else if (p->valid) {
-            o += snprintf(buf + o, len - o, "%-19s %6.2f \xc2\xb0" "C\n", p->name, p->temp_c);
+            o += snprintf(buf + o, len - o, "%s\t%.2f\t\xc2\xb0" "C\n", p->name, p->temp_c);
         } else {
-            o += snprintf(buf + o, len - o, "%-19s     --\n", p->name);
+            o += snprintf(buf + o, len - o, "%s\t--\t\n", p->name);
         }
     }
     if (c->n == 0 && o < len) {
