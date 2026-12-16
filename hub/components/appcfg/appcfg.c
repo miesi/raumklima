@@ -77,7 +77,15 @@ esp_err_t appcfg_init(void)
         load_str(h, "c_host", s_cfg.carbon_host, sizeof(s_cfg.carbon_host));
         nvs_get_u16(h, "c_port", &s_cfg.carbon_port);
         load_str(h, "c_prefix", s_cfg.carbon_prefix, sizeof(s_cfg.carbon_prefix));
+        load_str(h, "c_user", s_cfg.carbon_user, sizeof(s_cfg.carbon_user));
+        load_str(h, "c_pass", s_cfg.carbon_pass, sizeof(s_cfg.carbon_pass));
         uint8_t u8;
+        if (nvs_get_u8(h, "c_proto", &u8) == ESP_OK && u8 <= APPCFG_CARBON_COLLECTD) {
+            s_cfg.carbon_proto = u8;
+        }
+        if (nvs_get_u8(h, "c_sec", &u8) == ESP_OK && u8 <= APPCFG_SEC_ENCRYPT) {
+            s_cfg.carbon_sec = u8;
+        }
         if (nvs_get_u8(h, "c_v4", &u8) == ESP_OK) {
             s_cfg.prefer_v4 = u8;
         }
@@ -258,11 +266,77 @@ esp_err_t appcfg_set_carbon(const char *host, int port, const char *prefix)
     xSemaphoreTake(s_lock, portMAX_DELAY);
     strlcpy(s_cfg.carbon_host, off ? "" : host, sizeof(s_cfg.carbon_host));
     if (!off) {
-        s_cfg.carbon_port = port ? port : APPCFG_CARBON_PORT;
+        s_cfg.carbon_port = port                                           ? port
+                            : s_cfg.carbon_proto == APPCFG_CARBON_COLLECTD ? APPCFG_COLLECTD_PORT
+                                                                           : APPCFG_CARBON_PORT;
     }
     if (prefix) {
         strlcpy(s_cfg.carbon_prefix, prefix, sizeof(s_cfg.carbon_prefix));
     }
+    s_dirty = true;
+    xSemaphoreGive(s_lock);
+    return ESP_OK;
+}
+
+esp_err_t appcfg_set_carbon_protocol(int proto)
+{
+    if (proto != APPCFG_CARBON_GRAPHITE && proto != APPCFG_CARBON_COLLECTD) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (proto == APPCFG_CARBON_COLLECTD && s_cfg.carbon_port == APPCFG_CARBON_PORT) {
+        s_cfg.carbon_port = APPCFG_COLLECTD_PORT;
+    } else if (proto == APPCFG_CARBON_GRAPHITE && s_cfg.carbon_port == APPCFG_COLLECTD_PORT) {
+        s_cfg.carbon_port = APPCFG_CARBON_PORT;
+    }
+    s_cfg.carbon_proto = (uint8_t)proto;
+    s_dirty = true;
+    xSemaphoreGive(s_lock);
+    return ESP_OK;
+}
+
+static bool valid_user(const char *u)
+{
+    size_t n = strlen(u);
+    if (n == 0 || n > 31) {
+        return false;
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (!(isalnum((unsigned char)u[i]) || u[i] == '_' || u[i] == '.' || u[i] == '-')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+esp_err_t appcfg_set_carbon_security(int sec, const char *user)
+{
+    if (sec < APPCFG_SEC_NONE || sec > APPCFG_SEC_ENCRYPT || (user && !valid_user(user))) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_cfg.carbon_sec = (uint8_t)sec;
+    if (user) {
+        strlcpy(s_cfg.carbon_user, user, sizeof(s_cfg.carbon_user));
+    }
+    s_dirty = true;
+    xSemaphoreGive(s_lock);
+    return ESP_OK;
+}
+
+esp_err_t appcfg_set_carbon_password(const char *pw)
+{
+    size_t n = strlen(pw);
+    if (n == 0 || n >= sizeof(s_cfg.carbon_pass)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (!isgraph((unsigned char)pw[i])) {
+            return ESP_ERR_INVALID_ARG;
+        }
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    strlcpy(s_cfg.carbon_pass, pw, sizeof(s_cfg.carbon_pass));
     s_dirty = true;
     xSemaphoreGive(s_lock);
     return ESP_OK;
@@ -374,6 +448,10 @@ esp_err_t appcfg_save(void)
     nvs_set_str(h, "c_host", c.carbon_host);
     nvs_set_u16(h, "c_port", c.carbon_port);
     nvs_set_str(h, "c_prefix", c.carbon_prefix);
+    nvs_set_u8(h, "c_proto", c.carbon_proto);
+    nvs_set_u8(h, "c_sec", c.carbon_sec);
+    nvs_set_str(h, "c_user", c.carbon_user);
+    nvs_set_str(h, "c_pass", c.carbon_pass);
     nvs_set_u8(h, "c_v4", c.prefer_v4);
     nvs_set_str(h, "s_host", c.syslog_host);
     nvs_set_u16(h, "s_port", c.syslog_port);

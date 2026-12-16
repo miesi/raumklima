@@ -1,6 +1,6 @@
 #!/bin/bash
 # Stop the local test receivers started by start.sh.
-# Usage: tools/receivers/stop.sh [carbon|syslog|api|all]   default: all
+# Usage: tools/receivers/stop.sh [carbon|syslog|api|collectd|all]   default: all
 set -u
 
 HERE="$(cd "$(dirname "$0")" && pwd)"                 # tools/receivers
@@ -32,8 +32,10 @@ case "$what" in
     carbon) stop_pid go-carbon "$RUNDIR/carbon/go-carbon.pid" ;;
     syslog) stop_pid rsyslogd "$RUNDIR/rsyslog/rsyslogd.pid" ;;
     api)    stop_pid carbonapi "$RUNDIR/carbonapi/carbonapi.pid" ;;
-    all)    stop_pid carbonapi "$RUNDIR/carbonapi/carbonapi.pid"
+    collectd) stop_pid collectd "$RUNDIR/collectd/collectd.pid" ;;
+    all)    stop_pid collectd "$RUNDIR/collectd/collectd.pid"
+            stop_pid carbonapi "$RUNDIR/carbonapi/carbonapi.pid"
             stop_pid go-carbon "$RUNDIR/carbon/go-carbon.pid"
             stop_pid rsyslogd "$RUNDIR/rsyslog/rsyslogd.pid" ;;
-    *)      echo "usage: $0 [carbon|syslog|api|all]"; exit 2 ;;
+    *)      echo "usage: $0 [carbon|syslog|api|collectd|all]"; exit 2 ;;
 esac

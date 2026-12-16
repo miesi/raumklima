@@ -12,6 +12,7 @@ target_sources(app PRIVATE
     src/battery.c
     src/display.c
     src/lcdtest.c
+    src/epdtest.c
     src/nodelogic.c
     src/fb.c
     ${P}/src/rk_bthome.c

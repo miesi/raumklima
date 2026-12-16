@@ -605,6 +605,87 @@ Spec:
   start at the same x. One dump had pixels of the overview clock on the network page; the
   next dump did not. ASSUMPTION: `screen` read the frame while the UI task copied it.
 
+### Metrics with the collectd network protocol: none, sign, encrypt (Thomas, 2026-12-16)
+
+Why: the Graphite plaintext protocol has no authentication and no encryption. The collectd
+network plugin has the security levels None, Sign and Encrypt. Thomas: "diese
+Geschmacksrichtung von encrypted und signed soll unterstuetzt werden", receiver: collectd 5.13.2
+with the network plugin and write_graphite to go-carbon.
+
+Protocol (VERIFIED: collectd 5.13.2 `src/network.c`, `src/network.h`, `src/utils/common/common.c`):
+
+| Part | Type | Content |
+|---|---|---|
+| host | 0x0000 | string with NUL |
+| time (high resolution) | 0x0008 | uint64 big endian, seconds x 2^30 |
+| plugin | 0x0002 | string with NUL |
+| plugin instance | 0x0003 | string with NUL |
+| type | 0x0004 | string with NUL |
+| type instance | 0x0005 | string with NUL |
+| values | 0x0006 | uint16 count (big endian), 1 byte type per value (gauge = 1), 8 bytes per value; gauge = IEEE double, little endian (`htond()` does nothing on a little-endian machine) |
+| interval (high resolution) | 0x0009 | uint64 big endian, seconds x 2^30 |
+| signature | 0x0200 | length = 36 + user; HMAC-SHA-256 (key = password, data = user + payload), 32 bytes; user; then the payload unchanged |
+| encryption | 0x0210 | length = 42 + user + payload; uint16 user length; user; IV 16 random bytes; then AES-256-OFB (key = SHA-256 of the password, IV) over SHA-1 of the payload (20 bytes) + payload |
+
+- Each part: uint16 type, uint16 length (with the 4 header bytes), big endian. Strings: the
+  length includes the NUL.
+- Transport: UDP, default port 25826. The receiver reads at most 1452 bytes for each packet
+  (`network_config_packet_size`, default). Thus the hub sends packets of at most 1452 bytes.
+- A receiver with `SecurityLevel Sign` accepts signed and encrypted packets; with `Encrypt`
+  only encrypted packets (`network.c`, `parse_packet()`). The user and the password are in its
+  `AuthFile` ("user: password").
+
+On the hub:
+
+- New setting `carbon protocol graphite|collectd` (default graphite, as before). collectd:
+  UDP, default port 25826.
+- `set carbon security none|sign|encrypt <user>` and `set carbon password <text>` (NVS). The
+  console never shows the password (`show config`: "set" or "not set").
+- Names: host = the hostname of the hub, plugin = the instance (`bme690`, `bad_bme680`, `hub`),
+  type = the quantity with the suffix (`temperature_c`, `temperature_c_min`), no instances, value
+  type gauge. collectd write_graphite with `Prefix "raumklima."` then makes
+  `raumklima.<hostname>.<instance>.<quantity>`, the same path as the plaintext protocol: the
+  Grafana dashboard does not change.
+- collectd accepts a type only if it is in a types.db file. `tools/receivers/raumklima-types.db`
+  has the types of the hub (one data source "value", GAUGE). `collectd types` on the hub console
+  prints the lines for all metrics that it has.
+- Each batch: packets of at most 1452 bytes; each packet starts with host, time and interval.
+- The time is the UTC of the interval boundary, as in the plaintext protocol.
+- UDP has no acknowledgment: a batch is sent once. Only a send error (no route, no address)
+  keeps it in the buffer.
+- Plain C encoder `components/carbon/collectd_proto.c` with crypto functions as arguments, host
+  test with libgcrypt (the library of collectd) as crypto. Device: PSA (SHA-1, SHA-256,
+  HMAC-SHA-256, AES-256 single blocks for OFB).
+
+Receiver on the Mac: collectd 5.13.2, built from the release tarball with libgcrypt 1.12.5
+(Homebrew) into `../collectd` (`./configure --disable-all-plugins --enable-network
+--enable-write_graphite --enable-logfile --enable-csv --with-libgcrypt`; with
+`--with-libgcrypt=/opt/homebrew` configure does not use libgcrypt and the network plugin has
+no Sign/Encrypt). Config `tools/receivers/collectd.conf.in`, start `tools/receivers/start.sh
+collectd`: UDP 25826 None, 25827 Sign, 25828 Encrypt, user `hub` with a random password in
+`.receivers/collectd/auth` (git-ignored). write_graphite needs `FlushInterval 10`, else a value
+waits in its buffer for the next one (VERIFIED: `write_graphite.c`, `wg_flush_nolock()`).
+
+Tests (2026-12-16, VERIFIED):
+
+- Host test `components/carbon/test/test_collectd_proto.c` (in `tools/test_host.sh`): payload
+  bytes by hand from the spec; Sign: HMAC of libgcrypt; Encrypt: decrypted with the AES-256-OFB of
+  libgcrypt (not with the OFB code of the encoder).
+- `tools/collectd_e2e.sh` against collectd 5.13.2: None, Sign and Encrypt arrive in go-carbon; a
+  plain packet to the Sign listener, a wrong password and a signed packet to the Encrypt listener
+  are refused ("Unsigned packet ... ignored", "Hash mismatch", "Unencrypted packet ... ignored").
+- Hub: `event=collectd_crypto_selftest result=ok` (SHA-1, SHA-256, HMAC-SHA-256 RFC 4231,
+  AES-256 FIPS-197 through PSA). Encrypt (25828), Sign (25827), None (25826): each 1 batch of 90
+  values or more, 0 errors; the values in go-carbon under the same paths as with the plaintext
+  protocol (`raumklima.hub-e1a418.bad.illuminance_lx`).
+
+Weak points (from the collectd protocol, not changed here):
+
+- No protection against a replay: the receiver accepts the same packet again.
+- Encrypt: SHA-1 of the plaintext inside AES-OFB is not a MAC. A changed ciphertext gives a wrong
+  SHA-1 in most cases, but this is weaker than an AEAD such as AES-GCM.
+- Sign: the values are readable on the network.
+
 ### Next hub tasks
 
 - Roles between hubs, mDNS, receiver for nodes: see `../../docs/plan.md`. Step 4 starts when

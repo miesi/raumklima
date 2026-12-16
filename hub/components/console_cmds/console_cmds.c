@@ -245,8 +245,9 @@ static void show_status(void)
     if (!cs.enabled) {
         printf("carbon     off%s\n", cs.secondary && c.carbon_host[0] ? " (secondary hub - only the primary sends)" : "");
     } else {
-        printf("carbon     %s:%u%s, sent %lu batches / %lu lines, buffered %lu (%lu bytes), dropped %lu, errors %lu%s%s\n",
-               c.carbon_host, c.carbon_port, cs.waiting_clock ? " (waiting for NTP)" : "", (unsigned long)cs.sent_batches,
+        printf("carbon     %s %s:%u%s, sent %lu batches / %lu lines, buffered %lu (%lu bytes), dropped %lu, errors %lu%s%s\n",
+               c.carbon_proto == APPCFG_CARBON_COLLECTD ? "collectd" : "graphite", c.carbon_host, c.carbon_port,
+               cs.waiting_clock ? " (waiting for NTP)" : "", (unsigned long)cs.sent_batches,
                (unsigned long)cs.sent_lines, (unsigned long)cs.buffered_batches, (unsigned long)cs.buffered_bytes,
                (unsigned long)cs.dropped_batches, (unsigned long)cs.errors, cs.last_error[0] ? ", last: " : "",
                cs.last_error);
@@ -299,6 +300,14 @@ static void show_config(void)
         printf("carbon     %s port %u prefix %s\n", c.carbon_host, c.carbon_port, c.carbon_prefix);
     } else {
         printf("carbon     off (prefix %s)\n", c.carbon_prefix);
+    }
+    static const char *const sec_names[] = {"none", "sign", "encrypt"};
+    if (c.carbon_proto == APPCFG_CARBON_COLLECTD) {
+        // the password is never shown
+        printf("protocol   collectd (UDP), security %s, user %s, password %s\n", sec_names[c.carbon_sec % 3],
+               c.carbon_user[0] ? c.carbon_user : "-", c.carbon_pass[0] ? "set" : "not set");
+    } else {
+        printf("protocol   graphite plaintext (TCP)\n");
     }
     if (c.syslog_host[0]) {
         printf("syslog     %s port %u %s, level %s\n", c.syslog_host, c.syslog_port, c.syslog_tcp ? "tcp" : "udp",
@@ -376,6 +385,49 @@ static void show_time(void)
     printf("\n");
 }
 
+// collectd types.db lines for all metric quantities (hub/docs/plan.md, "Metrics with the collectd
+// network protocol"); the receiver needs them, see tools/receivers/raumklima-types.db
+#define TYPES_MAX 96
+typedef struct {
+    char q[TYPES_MAX][METRIC_KEY_LEN];
+    int n;
+} types_t;
+
+static void add_type(const metric_t *m, void *arg)
+{
+    types_t *t = arg;
+    const char *q = strrchr(m->key, '.');
+    q = q ? q + 1 : m->key;
+    for (int i = 0; i < t->n; i++) {
+        if (strcmp(t->q[i], q) == 0) {
+            return;
+        }
+    }
+    if (t->n < TYPES_MAX) {
+        strlcpy(t->q[t->n++], q, METRIC_KEY_LEN);
+    }
+}
+
+static void show_types(void)
+{
+    types_t *t = calloc(1, sizeof(*t));
+    if (!t) {
+        printf("no memory\n");
+        return;
+    }
+    metrics_foreach(add_type, t);
+    printf("# collectd types.db lines of this hub (value, _min, _max)\n");
+    for (int i = 0; i < t->n; i++) {
+        printf("%-40s value:GAUGE:U:U\n%s_min%*s value:GAUGE:U:U\n%s_max%*s value:GAUGE:U:U\n", t->q[i], t->q[i],
+               (int)(36 - strlen(t->q[i]) > 0 ? 36 - strlen(t->q[i]) : 0), "", t->q[i],
+               (int)(36 - strlen(t->q[i]) > 0 ? 36 - strlen(t->q[i]) : 0), "");
+    }
+    if (t->n == TYPES_MAX) {
+        printf("# more than %d quantities: list cut\n", TYPES_MAX);
+    }
+    free(t);
+}
+
 static int cmd_show(int argc, char **argv)
 {
     if (argc < 2 || strcmp(argv[1], "status") == 0) {
@@ -386,8 +438,10 @@ static int cmd_show(int argc, char **argv)
         show_tz();
     } else if (strcmp(argv[1], "time") == 0) {
         show_time();
+    } else if (strcmp(argv[1], "types") == 0) {
+        show_types();
     } else {
-        printf("usage: show status|config|tz|time\n");
+        printf("usage: show status|config|tz|time|types\n");
         return 1;
     }
     return 0;
@@ -537,6 +591,38 @@ static int cmd_set(int argc, char **argv)
         carbon_reschedule();
         return 0;
     }
+    if (argc >= 3 && strcmp(argv[1], "carbon") == 0 && strcmp(argv[2], "protocol") == 0) {
+        int p = argc == 4 && strcmp(argv[3], "graphite") == 0   ? APPCFG_CARBON_GRAPHITE
+                : argc == 4 && strcmp(argv[3], "collectd") == 0 ? APPCFG_CARBON_COLLECTD
+                                                                : -1;
+        if (report(appcfg_set_carbon_protocol(p), "set carbon protocol graphite|collectd")) {
+            return 1;
+        }
+        carbon_reschedule();
+        return 0;
+    }
+    if (argc >= 3 && strcmp(argv[1], "carbon") == 0 && strcmp(argv[2], "security") == 0) {
+        int s = argc >= 4 && strcmp(argv[3], "none") == 0      ? APPCFG_SEC_NONE
+                : argc >= 4 && strcmp(argv[3], "sign") == 0    ? APPCFG_SEC_SIGN
+                : argc >= 4 && strcmp(argv[3], "encrypt") == 0 ? APPCFG_SEC_ENCRYPT
+                                                               : -1;
+        if (report(appcfg_set_carbon_security(s, argc >= 5 ? argv[4] : NULL),
+                   "set carbon security none|sign|encrypt [<user>]")) {
+            return 1;
+        }
+        carbon_reschedule();
+        return 0;
+    }
+    if (argc >= 3 && strcmp(argv[1], "carbon") == 0 && strcmp(argv[2], "password") == 0) {
+        // the password is not printed back
+        if (report(argc == 4 ? appcfg_set_carbon_password(argv[3]) : ESP_ERR_INVALID_ARG,
+                   "set carbon password <1..64 printable characters, no spaces>")) {
+            return 1;
+        }
+        printf("password set (not shown); 'save' keeps it\n");
+        carbon_reschedule();
+        return 0;
+    }
     if (argc >= 3 && strcmp(argv[1], "carbon") == 0) {
         esp_err_t err;
         if (strcmp(argv[2], "off") == 0) {
@@ -591,10 +677,14 @@ static int cmd_set(int argc, char **argv)
            "  set role primary|secondary     only the primary sends to Carbon and KNX\n"
            "  set carbon <host> [port] [prefix] Graphite plaintext, TCP, default port %d\n"
            "  set carbon off\n"
+           "  set carbon protocol graphite|collectd   collectd: UDP, default port %d\n"
+           "  set carbon security none|sign|encrypt [<user>]   collectd SecurityLevel\n"
+           "  set carbon password <text>     collectd AuthFile password (never shown)\n"
            "  set syslog <host> [port] [udp|tcp]  RFC 5424, default port %d udp\n"
            "  set syslog off | level error|warning|info|debug\n"
            "  set prefer v6|v4               address family tried first (carbon, syslog)\n",
-           APPCFG_INTERVAL_MIN, APPCFG_INTERVAL_MAX, APPCFG_INTERVAL_DEFAULT, APPCFG_CARBON_PORT, APPCFG_SYSLOG_PORT);
+           APPCFG_INTERVAL_MIN, APPCFG_INTERVAL_MAX, APPCFG_INTERVAL_DEFAULT, APPCFG_CARBON_PORT, APPCFG_COLLECTD_PORT,
+           APPCFG_SYSLOG_PORT);
     return 1;
 }
 
@@ -1287,7 +1377,7 @@ esp_err_t console_cmds_start(void)
     ESP_ERROR_CHECK(esp_console_new_repl_uart(&uc, &rc, &repl));
 
     const esp_console_cmd_t cmds[] = {
-        {.command = "show", .help = "show status | config | tz | time", .func = cmd_show},
+        {.command = "show", .help = "show status | config | tz | time | types", .func = cmd_show},
         {.command = "node", .help = "node add|key|del|list|scan|selftest", .func = cmd_node},
         {.command = "set", .help = "set wifi|hostname|tz|ntp ... (no args: usage)", .func = cmd_set},
         {.command = "save", .help = "write settings to NVS", .func = cmd_save},

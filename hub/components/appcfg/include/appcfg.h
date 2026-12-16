@@ -15,6 +15,14 @@ extern "C" {
 #define APPCFG_INTERVAL_MAX 3600
 #define APPCFG_INTERVAL_DEFAULT 60
 #define APPCFG_CARBON_PORT 2003     // Graphite plaintext protocol
+#define APPCFG_COLLECTD_PORT 25826  // collectd network protocol (UDP)
+// carbon_proto: Graphite plaintext (TCP) or collectd network protocol (UDP), docs/plan.md
+#define APPCFG_CARBON_GRAPHITE 0
+#define APPCFG_CARBON_COLLECTD 1
+// carbon_sec (collectd only): SecurityLevel None, Sign, Encrypt of the collectd network plugin
+#define APPCFG_SEC_NONE 0
+#define APPCFG_SEC_SIGN 1
+#define APPCFG_SEC_ENCRYPT 2
 #define APPCFG_CARBON_PREFIX "raumklima"
 #define APPCFG_SYSLOG_PORT 514
 #define APPCFG_KNX_INTERVAL_MIN 240 // s, KNX send interval (Thomas: low load on the 9600 bit/s TP line)
@@ -42,6 +50,10 @@ typedef struct {
     char carbon_host[64];       // empty = Carbon off; name or address literal
     uint16_t carbon_port;
     char carbon_prefix[48];     // path: <prefix>.<hostname>.<instance>.<quantity>
+    uint8_t carbon_proto;       // APPCFG_CARBON_*
+    uint8_t carbon_sec;         // APPCFG_SEC_* (collectd)
+    char carbon_user[32];       // collectd: user name of the AuthFile of the receiver
+    char carbon_pass[65];       // collectd: password; never printed
     bool prefer_v4;             // Carbon and syslog: default IPv6 first, IPv4 second
     char syslog_host[64];       // empty = syslog off
     uint16_t syslog_port;
@@ -68,6 +80,12 @@ esp_err_t appcfg_set_ntp(const char *s1, const char *s2);   // both NULL = back 
 esp_err_t appcfg_set_intervals(int display_s, int carbon_s);
 // host NULL or "" = off; port 0 = default; prefix NULL = keep
 esp_err_t appcfg_set_carbon(const char *host, int port, const char *prefix);
+// APPCFG_CARBON_*; the port changes to the default of the protocol if it was the other default
+esp_err_t appcfg_set_carbon_protocol(int proto);
+// APPCFG_SEC_*; user NULL = keep (1..31 characters, [A-Za-z0-9_.-])
+esp_err_t appcfg_set_carbon_security(int sec, const char *user);
+// 1..64 printable characters
+esp_err_t appcfg_set_carbon_password(const char *pw);
 void appcfg_set_prefer_v4(bool v4);
 esp_err_t appcfg_set_syslog(const char *host, int port, bool tcp);
 esp_err_t appcfg_set_syslog_level(int severity);

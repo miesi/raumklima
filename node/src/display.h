@@ -31,7 +31,7 @@ int display_start(bool seconds);
 void display_set_seconds(bool seconds);
 // new values: copied, the display shows them at once
 void display_update(const disp_data_t *d);
-// e-paper refreshes since the start
-void display_stats(uint32_t *full, uint32_t *partial);
+// e-paper refreshes since the start, duration of the last ones (-1: none)
+void display_stats(uint32_t *full, uint32_t *partial, int64_t *full_ms, int64_t *partial_ms);
 // stop or restart the redraw (src/lcdtest.c)
 void display_hold(bool hold);

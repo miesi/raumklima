@@ -1,9 +1,13 @@
 #include "carbon.h"
+#include "collectd_proto.h"
+#include "collectd_psa.h"
 
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+
+#include <stdlib.h>
 
 #include "app_events.h"
 #include "appcfg.h"
@@ -282,10 +286,21 @@ static bool send_batch(int sock, const batch_hdr_t *h, const char *lines, uint32
     return send_all(sock, out, o);
 }
 
+static void flush_collectd(const appcfg_t *c);
+
 static void flush(const appcfg_t *c)
 {
     if (!c->carbon_host[0] || c->role != APPCFG_ROLE_PRIMARY || !sched_clock_valid() || s_len == 0 ||
         esp_timer_get_time() < s_retry_at) {
+        return;
+    }
+    if (c->carbon_proto == APPCFG_CARBON_COLLECTD) {
+        if (c->carbon_sec != APPCFG_SEC_NONE && (!c->carbon_user[0] || !c->carbon_pass[0])) {
+            set_error("collectd user or password not set", 0);
+            s_retry_at = esp_timer_get_time() + 60000000;
+            return;
+        }
+        flush_collectd(c);
         return;
     }
     struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM};
@@ -362,6 +377,163 @@ static void flush(const appcfg_t *c)
     if (batches) {
         ESP_LOGD(TAG, "event=sent batches=%lu lines=%lu ms=%lld", (unsigned long)batches, (unsigned long)lines,
                  (esp_timer_get_time() - t0) / 1000);
+    }
+}
+
+// --- collectd network protocol (docs/plan.md, "Metrics with the collectd network protocol") ---
+
+// PSRAM: the task stack is small, internal RAM is short
+EXT_RAM_BSS_ATTR static uint8_t s_cd_payload[CD_PACKET_MAX];
+EXT_RAM_BSS_ATTR static uint8_t s_cd_packet[CD_PACKET_MAX];
+
+typedef struct {
+    int sock;
+    struct sockaddr_storage to;
+    socklen_t to_len;
+    cd_sec_t sec;
+    const appcfg_t *c;
+    cd_payload_t p;
+    bool open;      // p holds a payload that is not sent
+    uint32_t packets;
+} cd_out_t;
+
+static bool cd_send(cd_out_t *o)
+{
+    o->open = false;
+    size_t n = cd_seal(&o->p, o->sec, o->c->carbon_user, o->c->carbon_pass, &cd_crypto_psa, s_cd_packet,
+                       sizeof(s_cd_packet));
+    if (!n) {
+        errno = EINVAL;
+        return false;
+    }
+    if (sendto(o->sock, s_cd_packet, n, 0, (struct sockaddr *)&o->to, o->to_len) != (int)n) {
+        return false;
+    }
+    o->packets++;
+    return true;
+}
+
+// one batch: every line "<prefix>.<host>.<instance>.<quantity> <value>" becomes one gauge,
+// plugin = instance, type = quantity (the last two nodes of the path)
+static bool cd_send_batch(cd_out_t *o, const batch_hdr_t *h, const char *lines, uint32_t *n_lines)
+{
+    uint64_t utc = (uint64_t)sched_utc(h->mono_us);
+    size_t cap = cd_payload_max(o->sec, o->c->carbon_user);
+    const char *p = lines, *end = lines + h->len;
+    while (p < end) {
+        const char *nl = memchr(p, '\n', end - p);
+        if (!nl) {
+            break;
+        }
+        char line[128];
+        snprintf(line, sizeof(line), "%.*s", (int)(nl - p), p);
+        p = nl + 1;
+        char *sp = strchr(line, ' ');
+        if (!sp) {
+            continue;
+        }
+        *sp = '\0';
+        double v = strtod(sp + 1, NULL);
+        char *q = strrchr(line, '.');
+        if (!q) {
+            continue;
+        }
+        *q = '\0';
+        char *inst = strrchr(line, '.');
+        inst = inst ? inst + 1 : line;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (!o->open) {
+                if (cd_begin(&o->p, s_cd_payload, cap, o->c->hostname, utc, o->c->carbon_s)) {
+                    errno = EINVAL;
+                    return false;
+                }
+                o->open = true;
+            }
+            if (cd_add_gauge(&o->p, inst, q + 1, v) == 0) {
+                (*n_lines)++;
+                break;
+            }
+            if (!cd_send(o)) {   // packet full: send it, then the value into a new one
+                return false;
+            }
+        }
+    }
+    return !o->open || cd_send(o);   // the time is per packet: a batch ends its packet
+}
+
+static void flush_collectd(const appcfg_t *c)
+{
+    struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_DGRAM};
+    char port[8];
+    snprintf(port, sizeof(port), "%u", c->carbon_port);
+    struct addrinfo *res = NULL;
+    if (getaddrinfo(c->carbon_host, port, &hints, &res) != 0 || !res) {
+        set_error("resolve", 0);
+        ESP_LOGW(TAG, "event=resolve_failed host=%s", c->carbon_host);
+        s_retry_at = esp_timer_get_time() + 5000000;
+        return;
+    }
+    // preferred family first, then the other (UDP: no connection to test, take the first)
+    int fam = c->prefer_v4 ? AF_INET : AF_INET6;
+    struct addrinfo *a = res;
+    for (struct addrinfo *x = res; x; x = x->ai_next) {
+        if (x->ai_family == fam) {
+            a = x;
+            break;
+        }
+    }
+    cd_out_t o = {.sec = (cd_sec_t)c->carbon_sec, .c = c, .to_len = a->ai_addrlen};
+    memcpy(&o.to, a->ai_addr, a->ai_addrlen);
+    char ip[46] = "";
+    if (a->ai_family == AF_INET) {
+        inet_ntop(AF_INET, &((struct sockaddr_in *)a->ai_addr)->sin_addr, ip, sizeof(ip));
+    } else {
+        inet_ntop(AF_INET6, &((struct sockaddr_in6 *)a->ai_addr)->sin6_addr, ip, sizeof(ip));
+    }
+    o.sock = socket(a->ai_family, SOCK_DGRAM, IPPROTO_UDP);
+    freeaddrinfo(res);
+    if (o.sock < 0) {
+        set_error("socket", errno);
+        s_retry_at = esp_timer_get_time() + 5000000;
+        return;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    snprintf(s_st.peer, sizeof(s_st.peer), "%s", ip);
+    xSemaphoreGive(s_lock);
+    uint32_t batches = 0, lines = 0;
+    for (;;) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        if (s_len == 0) {
+            xSemaphoreGive(s_lock);
+            break;
+        }
+        batch_hdr_t h;
+        memcpy(&h, s_buf, sizeof(h));
+        xSemaphoreGive(s_lock);
+        uint32_t n = 0;
+        if (!cd_send_batch(&o, &h, s_buf + sizeof(h), &n)) {
+            int e = errno;
+            set_error("send", e);
+            ESP_LOGW(TAG, "event=send_failed protocol=collectd err=\"%s\" sent_batches=%lu", strerror(e),
+                     (unsigned long)batches);
+            s_retry_at = esp_timer_get_time() + 5000000;
+            break;
+        }
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        size_t first = sizeof(h) + h.len;
+        memmove(s_buf, s_buf + first, s_len - first);
+        s_len -= first;
+        s_st.sent_batches++;
+        s_st.sent_lines += n;
+        s_st.last_ok_us = esp_timer_get_time();
+        xSemaphoreGive(s_lock);
+        batches++;
+        lines += n;
+    }
+    close(o.sock);
+    if (batches) {
+        ESP_LOGD(TAG, "event=sent protocol=collectd batches=%lu lines=%lu packets=%lu", (unsigned long)batches,
+                 (unsigned long)lines, (unsigned long)o.packets);
     }
 }
 
@@ -464,6 +636,12 @@ static void on_time_synced(void *arg, esp_event_base_t base, int32_t id, void *d
 esp_err_t carbon_start(void)
 {
     s_lock = xSemaphoreCreateMutex();
+    int st = cd_psa_selftest();
+    if (st) {
+        ESP_LOGE(TAG, "event=collectd_crypto_selftest result=%d", st);
+    } else {
+        ESP_LOGI(TAG, "event=collectd_crypto_selftest result=ok");
+    }
     esp_event_handler_register(APP_EVENT, APP_EVENT_TIME_SYNCED, on_time_synced, NULL);
     // first windows start now: the first Carbon batch covers boot up to the first boundary
     s_last_tick_us = s_last_carbon_us = esp_timer_get_time();

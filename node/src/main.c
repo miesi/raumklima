@@ -648,11 +648,13 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
     shell_print(sh, "interval  %u s, measurements since start %u", cfg.interval_s, measurements);
     shell_print(sh, "layout    0x%04x", layout());
     uint32_t full = 0, partial = 0;
+    int64_t full_ms = -1, partial_ms = -1;
     if (disp_on) {
-        display_stats(&full, &partial);
+        display_stats(&full, &partial, &full_ms, &partial_ms);
     }
-    shell_print(sh, "display   %s%s, seconds %s, refreshes %u full, %u partial", cfg.display ? "on" : "off",
-                cfg.display && !disp_on ? " (NOT READY)" : "", cfg.seconds ? "on" : "off", full, partial);
+    shell_print(sh, "display   %s%s, seconds %s, refreshes %u full (last %lld ms), %u partial (last %lld ms)",
+                cfg.display ? "on" : "off", cfg.display && !disp_on ? " (NOT READY)" : "", cfg.seconds ? "on" : "off",
+                full, full_ms, partial, partial_ms);
     if (cfg.battery) {
         int pct = batt_mv > 0 ? nl_batt_pct(batt_mv) : -1;
         if (cfg.capacity_mah && pct >= 0) {

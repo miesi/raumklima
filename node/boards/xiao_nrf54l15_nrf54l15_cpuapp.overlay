@@ -92,6 +92,14 @@
 	};
 };
 
+/* uart21 (the XIAO serial port on D6 TX / D7 RX) is on in the board file and owns P2.08 and
+ * P2.07 (VERIFIED: xiao_nrf54l15_nrf54l15_cpuapp.dts, xiao_nrf54l15-pinctrl.dtsi). D6 is RST and
+ * D7 is BUSY of the display: off. The console is uart20 (SAMD11).
+ */
+&uart21 {
+	status = "disabled";
+};
+
 /* spi00 without MISO: D9 (P2.04) is the supply of the HAT sensors */
 &pinctrl {
 	spi00_rk_default: spi00_rk_default {

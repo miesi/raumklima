@@ -42,6 +42,7 @@ static uint8_t shown[W * H / 8];     // e-paper: the last written picture
 static bool have_shown;
 static int refreshes;                // e-paper: since the last full refresh
 static uint32_t n_full, n_partial;
+static int64_t last_full_ms = -1, last_partial_ms = -1;   // duration of the last refresh
 static fb_t fb = {fbuf, W, H, FB_ROWS_LSB_WHITE1};
 
 static void text(const fb_font_t *font, int x, int y, const char *str)
@@ -94,12 +95,15 @@ static void flush(void)
     memcpy(shown, fbuf, sizeof(fbuf));
     have_shown = true;
     refreshes = full ? 0 : refreshes + 1;
+    // the SSD16xx driver waits for BUSY: a refresh of about 0 ms means BUSY never went high
     if (full) {
         n_full++;
+        last_full_ms = k_uptime_get() - t0;
     } else {
         n_partial++;
+        last_partial_ms = k_uptime_get() - t0;
     }
-    LOG_DBG("event=refresh full=%d ms=%lld", full, k_uptime_get() - t0);
+    LOG_INF("event=refresh full=%d ms=%lld", full, k_uptime_get() - t0);
 }
 
 static int64_t render(void)
@@ -268,10 +272,12 @@ int display_start(bool seconds)
     return 0;
 }
 
-void display_stats(uint32_t *full, uint32_t *partial)
+void display_stats(uint32_t *full, uint32_t *partial, int64_t *full_ms, int64_t *partial_ms)
 {
     *full = n_full;
     *partial = n_partial;
+    *full_ms = last_full_ms;
+    *partial_ms = last_partial_ms;
 }
 
 void display_hold(bool h)

@@ -15,3 +15,8 @@ cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -Icomponents/nodes/inclu
 cc -std=c11 -Wall -Wextra -Werror -O1 -Icomponents/ui \
    components/ui/ui_table.c components/ui/test/test_ui_table.c -o "$out/test_ui_table"
 "$out/test_ui_table"
+# collectd protocol: libgcrypt (Homebrew) as crypto, as in collectd itself
+cc -std=c11 -Wall -Wextra -Werror -O1 -Icomponents/carbon/include $(libgcrypt-config --cflags) \
+   components/carbon/collectd_proto.c components/carbon/test/test_collectd_proto.c $(libgcrypt-config --libs) \
+   -o "$out/test_collectd_proto"
+"$out/test_collectd_proto"

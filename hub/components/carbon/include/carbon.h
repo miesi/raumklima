@@ -1,4 +1,5 @@
-// Carbon (Graphite plaintext protocol, TCP) sender and the self monitoring metrics.
+// Carbon sender (Graphite plaintext protocol over TCP, or the collectd network protocol over UDP
+// with the security levels None, Sign, Encrypt: collectd_proto.h) and the self monitoring metrics.
 //
 // At every boundary of the Carbon interval the Carbon window of all metrics is closed and one
 // batch of lines is buffered (PSRAM), time stamp = the boundary (UTC):

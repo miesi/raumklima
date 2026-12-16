@@ -1,0 +1,59 @@
+# collectd 5.13.2 as receiver of the hub metrics (hub/docs/plan.md, "Metrics with the collectd
+# network protocol"): network plugin in, write_graphite out to go-carbon. start.sh replaces
+# @RUNDIR@, @CONFDIR@ and @COLLECTD@.
+Hostname "collectd-receiver"
+FQDNLookup false
+BaseDir "@RUNDIR@/collectd"
+PIDFile "@RUNDIR@/collectd/collectd.pid"
+PluginDir "@COLLECTD@/lib/collectd"
+# only the types of the hub: the default types.db has "counter" as COUNTER, the hub sends its
+# node packet counter as GAUGE with the same name
+TypesDB "@CONFDIR@/raumklima-types.db"
+# own metrics of collectd: none (no read plugins loaded)
+Interval 60
+
+LoadPlugin logfile
+<Plugin logfile>
+  LogLevel "info"
+  File "@RUNDIR@/collectd/collectd.log"
+  Timestamp true
+</Plugin>
+
+LoadPlugin network
+<Plugin network>
+  # one listener for each security level, to test each level of the hub
+  <Listen "0.0.0.0" "25826">
+    SecurityLevel "None"                         # plain; signed and encrypted are also read
+    AuthFile "@RUNDIR@/collectd/auth"            # "user: password", made by start.sh
+  </Listen>
+  <Listen "0.0.0.0" "25827">
+    SecurityLevel "Sign"                         # signed or encrypted only
+    AuthFile "@RUNDIR@/collectd/auth"
+  </Listen>
+  <Listen "0.0.0.0" "25828">
+    SecurityLevel "Encrypt"                      # encrypted only
+    AuthFile "@RUNDIR@/collectd/auth"
+  </Listen>
+  MaxPacketSize 1452                             # default; the hub sends at most this
+</Plugin>
+
+# write_graphite sends when its buffer is full or at a flush (write_graphite.c): flush each 10 s,
+# else a value waits for the next one
+<LoadPlugin write_graphite>
+  FlushInterval 10
+</LoadPlugin>
+<Plugin write_graphite>
+  <Node "go-carbon">
+    Host "127.0.0.1"
+    Port "2003"
+    Protocol "tcp"
+    # raumklima.<hostname>.<plugin = instance>.<type = quantity>: the same paths as the
+    # Graphite plaintext protocol of the hub (no plugin or type instances are sent)
+    Prefix "raumklima."
+    EscapeCharacter "_"
+    SeparateInstances true
+    AlwaysAppendDS false                         # one data source "value": not appended
+    StoreRates false
+    LogSendErrors true
+  </Node>
+</Plugin>

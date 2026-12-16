@@ -73,7 +73,10 @@ on the hub.
 
 - The display has no data line to the node. `spi00` has no MISO: D9 (P2.04, MISO in the board
   file) is the HAT supply.
-- D6/D7 are free: the console uses the SAMD11 (`uart20`), not D6/D7.
+- D6/D7: the board file has `uart21` on with TX = D6 and RX = D7 (VERIFIED:
+  `xiao_nrf54l15_nrf54l15_cpuapp.dts`, `xiao_nrf54l15-pinctrl.dtsi`). The overlay switches it off.
+  The console is `uart20` (SAMD11). 2026-12-16: with `uart21` on, a full refresh took 20 ms
+  (the driver did not wait for BUSY) and the panel showed nothing.
 - Second I2C bus `i2c30`: D12 (SDA, P0.04) and D11 (SCL, P0.03), pads on the back of the
   XIAO. DS2482-100 with 2 DS18B20. The Zephyr DS2484 driver operates it: it uses only commands
   that the DS2482-100 also has (VERIFIED: `zephyr/drivers/w1/w1_ds2484.c`; test 2026-12-05).
