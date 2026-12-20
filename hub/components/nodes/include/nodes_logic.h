@@ -11,6 +11,7 @@
 extern "C" {
 #endif
 
+#define RK_OBJS_MAX 32             // objects of one node packet
 #define NODES_NAME_LEN 16          // with the terminating 0
 #define NODES_WARN_US (10LL * 60 * 1000000)    // no packet: warning (Thomas, 2026-11-30)
 #define NODES_ALARM_US (30LL * 60 * 1000000)   // no packet: alarm
@@ -21,6 +22,7 @@ typedef enum { NODES_OK, NODES_WARN, NODES_ALARM } nodes_level_t;
 typedef struct {
     char key[48];
     float value;
+    bool state;   // last value only (metrics_publish_state), for example the BSEC IAQ accuracy
 } nodes_metric_t;
 
 // Metrics of one packet (protocol/README.md, "Objects" and "On the hub"): the layout object
@@ -30,7 +32,7 @@ typedef struct {
 int nodes_metrics(const char *name, const rk_obj_t *o, int n, nodes_metric_t *out, int max);
 
 // Keys of the metrics of one node (hub docs/plan.md, "Sensor removed from a node").
-#define NODES_KEYS_MAX 16
+#define NODES_KEYS_MAX 32   // metrics of one node (BSEC, 2026-12-20: up to 27)
 #define NODES_DROP_AFTER 5   // accepted packets in sequence without a key: the key is deleted
 
 typedef struct {

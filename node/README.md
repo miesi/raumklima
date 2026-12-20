@@ -167,6 +167,46 @@ VERIFIED: D-pin to port mapping in `boards/seeed/xiao_nrf54l15/seeed_xiao_connec
 - Battery symbol: frame with a contact, 4 bars (one bar for each 25 %, rounded up). Battery
   off: no symbol.
 
+## BME680 with BSEC (IAQ, 2026-12-20)
+
+Thomas, 2026-12-20: "der bme680 kann doch mehr (CO2 aequivalent und tvoc mindestens). bau das
+ein."
+
+- Build: `CMakeLists.txt` uses Bosch BSEC3 if the unpacked download is in
+  `node/third_party/bsec3/` or `../hub/third_party/bsec3/` (git-ignored, Bosch license, see
+  `../hub/README.md`). Library `release_bin/IAQ/bin/gcc/Cortex_M33F` (hard float ABI:
+  `bsec.conf` sets `CONFIG_FPU`, `CONFIG_FP_HARDABI`, `CONFIG_FPU_SHARING`), configs
+  `bme680_iaq_33v_300s_4d` and `bme680_iaq_33v_3s_4d`. The Bosch BME68x SensorAPI (BSD-3) is
+  downloaded at build time (same commit and SHA256 as the hub). Without BSEC3 the build uses
+  the Zephyr BME680 driver as before, without IAQ.
+- Start (`src/iaq.c`): BSEC first, then the chip: chip ID 0x61 and variant 0 on `i2c22`, then
+  `i2c30`, at 0x76, then 0x77. From then on, `src/iaq.c` drives the BME680; the Zephyr driver
+  does not measure it. Reason for the order: the probe resets the chip, and after the reset the
+  Zephyr driver gave 100 % humidity (VERIFIED 2026-12-20, first attempt with a BSEC error).
+- A BSEC thread measures at the times that BSEC gives (`bsec_sensor_control()`). The main loop
+  sends the last result each interval. The BME680 position then has the heat compensated
+  temperature and humidity and the pressure of BSEC.
+- Radio: layout bit 9 and the count objects of `../protocol/README.md` ("BME680 with BSEC"):
+  IAQ accuracy, IAQ, static IAQ, CO2 equivalent, breath VOC equivalent, gas resistance. "No
+  value" if the last result is older than 2 sample periods + 10 s.
+- No TVOC: BSEC3 has the TVOC equivalent only for the BME690 in LP mode (VERIFIED: Integration
+  Guide AN011-3301-00, p. 10; the subscription with it gave -35 on node 2). The BME680 gives the
+  breath VOC equivalent in ppm.
+- Mode: `rk iaq ulp` (default, one measurement each 300 s) or `rk iaq lp` (each 3 s), saved,
+  then a restart. Bosch: do not change the mode during the life of a sensor (VERIFIED:
+  Integration Guide p. 10). ULP because node 2 has a battery. Bosch current values: not read.
+  ASSUMPTION: LP takes approximately 10 times the current of ULP.
+- State: the BSEC state (calibration) goes into the settings (`bsec/state`) each 4 h, at
+  `rk iaq save` and before `rk iaq ulp|lp`. At start the node loads it. A restart without a
+  save loses up to 4 h of learning.
+- Meaning of the values: IAQ 0 to 500, lower is better; it is relative to the history of the
+  sensor (4 days). Accuracy 0 = run-in, 3 = calibrated. The CO2 equivalent is an estimate from
+  the gas resistance, not a CO2 measurement (`../hub/CLAUDE.md`: never instead of the SCD41).
+- Test 2026-12-20, node 2, ULP: first result after the start: IAQ 50, accuracy 0, CO2 eq. 500
+  ppm, bVOC eq. 0.50 ppm, gas 260.3 kOhm, run-in ongoing; layout 0x8345. Hub: `bad_bme680.iaq`,
+  `.static_iaq`, `.co2eq_ppm`, `.bvoc_ppm`, `.gas_ohm`, `.iaq_accuracy` (state).
+- Open: the values after the run-in (hours) and after the calibration (days).
+
 ## Found on the hardware (2026-12-04)
 
 - Zephyr `w1_reset_select()` sends SKIP ROM if the devicetree has fewer than 2 devices on the
@@ -225,6 +265,7 @@ VERIFIED: D-pin to port mapping in `boards/seeed/xiao_nrf54l15/seeed_xiao_connec
 | `rk battery on\|off` | battery measurement on or off (saved) |
 | `rk seconds on\|off` | display each second or each minute (saved) |
 | `rk capacity <mAh>` | capacity of the cell (saved) |
+| `rk iaq ulp\|lp\|save` | BSEC sample period 300 s or 3 s (saved, restart), save the BSEC state now |
 | `rk lcdtest white\|black\|stripes\|drv\|resume [rev] [cslow]` | Sharp display diagnosis (only with `sharp_lcd` in the devicetree): raw commands past the driver (`drv`: through the driver); stops the redraw until `resume` |
 | `i2c scan i2c@c8000` | devices on the sensor bus (Zephyr I2C shell) |
 

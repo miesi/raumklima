@@ -28,7 +28,7 @@ static const char *TAG = "nodes";
 // lost none. The Wi-Fi ping to the hub was the same (2.0 % / 1.9 % loss, 77 / 74 ms).
 #define SCAN_ITVL 160
 #define QUEUE_LEN 16
-#define SVC_MAX 64
+#define SVC_MAX (RK_OBJ_BYTES_MAX + 16)   // + UUID, device information, counter, MIC
 #define TASK_WAIT_US (10LL * 1000 * 1000)
 // time reply (protocol/README.md "Time reply"): 1 s at 100 ms, advertising instance 0
 #define REPLY_INSTANCE 0
@@ -356,8 +356,8 @@ static void handle(const pkt_t *p)
     if (was != NODES_OK) {
         ESP_LOGI(TAG, "event=node_back name=%s", name);
     }
-    rk_obj_t o[20];
-    int k = rk_bthome_parse(objs, on, o, 20);
+    static rk_obj_t o[RK_OBJS_MAX];   // static: only this task uses it
+    int k = rk_bthome_parse(objs, on, o, RK_OBJS_MAX);
     if (k > 0 && nodes_wants_time(o, k)) {
         send_reply(key, ctr, name);
     }
@@ -366,14 +366,19 @@ static void handle(const pkt_t *p)
         ESP_LOGW(TAG, "event=parse_failed name=%s result=%d", name, k);
         return;
     }
-    static nodes_metric_t m[16];   // static: only this task uses it, keeps the stack small
-    int nm = nodes_metrics(name, o, k, m, 16);
+    static nodes_metric_t m[NODES_KEYS_MAX];   // static: only this task uses it, keeps the stack small
+    int nm = nodes_metrics(name, o, k, m, NODES_KEYS_MAX);
     if (nm < 0) {
         ESP_LOGW(TAG, "event=layout_mismatch name=%s objects=%d", name, k);
         return;
     }
     for (int j = 0; j < nm; j++) {
-        if (strlen(m[j].key) < METRIC_KEY_LEN) {
+        if (strlen(m[j].key) >= METRIC_KEY_LEN) {
+            continue;
+        }
+        if (m[j].state) {
+            metrics_publish_state(m[j].key, m[j].value);
+        } else {
             metrics_publish(m[j].key, m[j].value);
         }
     }

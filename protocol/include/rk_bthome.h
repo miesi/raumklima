@@ -14,6 +14,7 @@ extern "C" {
 #define RK_BTHOME_UUID 0xFCD2
 #define RK_BTHOME_DEVINFO_ENC 0x41   // encrypted, not trigger based, version 2
 #define RK_KEY_LEN 16
+#define RK_OBJ_BYTES_MAX 96   // object bytes of one packet: buffer size of node and hub
 #define RK_NONCE_LEN 13
 #define RK_MIC_LEN 4
 
@@ -23,8 +24,11 @@ extern "C" {
 #define RK_OBJ_HUMIDITY 0x03      // uint16, 0.01 %
 #define RK_OBJ_PRESSURE 0x04      // uint24, 0.01 hPa
 #define RK_OBJ_ILLUMINANCE 0x05   // uint24, 0.01 lx
+#define RK_OBJ_COUNT8 0x09        // uint8: BSEC IAQ accuracy
 #define RK_OBJ_VOLTAGE 0x0C       // uint16, 0.001 V
 #define RK_OBJ_MOISTURE 0x14      // uint16, 0.01 %
+#define RK_OBJ_COUNT16 0x3D       // uint16: BSEC IAQ, static IAQ, CO2 eq. ppm, bVOC eq. 0.01 ppm
+#define RK_OBJ_COUNT32 0x3E       // uint32: BME680 gas resistance, ohm
 #define RK_OBJ_LAYOUT 0xF0        // uint16, our sensor bit mask (BTHome: device type id)
 
 // time reply, hub to node (README "Time reply")
@@ -43,6 +47,7 @@ extern "C" {
 #define RK_LAYOUT_BATTERY 0x0040
 #define RK_LAYOUT_CHIRP 0x0080
 #define RK_LAYOUT_BH1750 0x0100
+#define RK_LAYOUT_BSEC 0x0200     // BSEC values of the BME680 (with RK_LAYOUT_BME680)
 #define RK_LAYOUT_WANT_TIME 0x8000   // flag: the node wants a time reply (version 1)
 
 #define RK_E_SHORT -1    // data too short or object cut

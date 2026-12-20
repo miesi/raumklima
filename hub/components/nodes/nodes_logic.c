@@ -6,41 +6,13 @@
 #include <stdio.h>
 #include <string.h>
 
-// instance suffixes of the positions, in the order of protocol/README.md
-static int positions(uint16_t layout, uint8_t id, const char **suf, int max)
-{
-    static const char *const ow[] = {"_ow1", "_ow2", "_ow3"};
-    int k = 0;
-    if (id == RK_OBJ_TEMPERATURE || id == RK_OBJ_HUMIDITY) {
-        if ((layout & RK_LAYOUT_SHT4X) && k < max) {
-            suf[k++] = "";
-        }
-    }
-    if (id == RK_OBJ_TEMPERATURE || id == RK_OBJ_HUMIDITY || id == RK_OBJ_PRESSURE) {
-        if ((layout & RK_LAYOUT_BME280) && k < max) {
-            suf[k++] = "_bme280";
-        }
-        if ((layout & RK_LAYOUT_BME680) && k < max) {
-            suf[k++] = "_bme680";
-        }
-    }
-    if (id == RK_OBJ_TEMPERATURE) {
-        int n_ow = (layout & RK_LAYOUT_OW_MASK) >> RK_LAYOUT_OW_SHIFT;
-        for (int i = 0; i < n_ow && k < max; i++) {
-            suf[k++] = ow[i];
-        }
-    }
-    if ((id == RK_OBJ_BATTERY || id == RK_OBJ_VOLTAGE) && (layout & RK_LAYOUT_BATTERY) && k < max) {
-        suf[k++] = "";
-    }
-    if (id == RK_OBJ_MOISTURE && (layout & RK_LAYOUT_CHIRP) && k < max) {
-        suf[k++] = "";
-    }
-    if (id == RK_OBJ_ILLUMINANCE && (layout & RK_LAYOUT_BH1750) && k < max) {
-        suf[k++] = "";
-    }
-    return k;
-}
+// one position of an object: instance suffix and quantity (protocol/README.md "On the hub")
+typedef struct {
+    const char *suf;
+    const char *q;
+    bool state;    // not averaged (BSEC accuracy)
+    double unit;   // metric = object value x unit
+} pos_t;
 
 static const char *quantity(uint8_t id)
 {
@@ -62,6 +34,64 @@ static const char *quantity(uint8_t id)
     default:
         return NULL;
     }
+}
+
+static void add(pos_t *p, int *k, int max, const char *suf, const char *q, bool state, double unit)
+{
+    if (*k < max) {
+        p[*k] = (pos_t){suf, q, state, unit};
+        (*k)++;
+    }
+}
+
+// the positions of an object ID, in the order of protocol/README.md
+static int positions(uint16_t layout, uint8_t id, pos_t *p, int max)
+{
+    static const char *const ow[] = {"_ow1", "_ow2", "_ow3"};
+    const char *q = quantity(id);
+    int k = 0;
+    if (id == RK_OBJ_TEMPERATURE || id == RK_OBJ_HUMIDITY) {
+        if (layout & RK_LAYOUT_SHT4X) {
+            add(p, &k, max, "", q, false, 1.0);
+        }
+    }
+    if (id == RK_OBJ_TEMPERATURE || id == RK_OBJ_HUMIDITY || id == RK_OBJ_PRESSURE) {
+        if (layout & RK_LAYOUT_BME280) {
+            add(p, &k, max, "_bme280", q, false, 1.0);
+        }
+        if (layout & RK_LAYOUT_BME680) {
+            add(p, &k, max, "_bme680", q, false, 1.0);
+        }
+    }
+    if (id == RK_OBJ_TEMPERATURE) {
+        int n_ow = (layout & RK_LAYOUT_OW_MASK) >> RK_LAYOUT_OW_SHIFT;
+        for (int i = 0; i < n_ow; i++) {
+            add(p, &k, max, ow[i], q, false, 1.0);
+        }
+    }
+    if ((id == RK_OBJ_BATTERY || id == RK_OBJ_VOLTAGE) && (layout & RK_LAYOUT_BATTERY)) {
+        add(p, &k, max, "", q, false, 1.0);
+    }
+    if (id == RK_OBJ_MOISTURE && (layout & RK_LAYOUT_CHIRP)) {
+        add(p, &k, max, "", q, false, 1.0);
+    }
+    if (id == RK_OBJ_ILLUMINANCE && (layout & RK_LAYOUT_BH1750)) {
+        add(p, &k, max, "", q, false, 1.0);
+    }
+    // BSEC values of the BME680: the names of the BSEC metrics of the hub sensors
+    if ((layout & RK_LAYOUT_BSEC) && (layout & RK_LAYOUT_BME680)) {
+        if (id == RK_OBJ_COUNT8) {
+            add(p, &k, max, "_bme680", "iaq_accuracy", true, 1.0);
+        } else if (id == RK_OBJ_COUNT16) {
+            add(p, &k, max, "_bme680", "iaq", false, 1.0);
+            add(p, &k, max, "_bme680", "static_iaq", false, 1.0);
+            add(p, &k, max, "_bme680", "co2eq_ppm", false, 1.0);
+            add(p, &k, max, "_bme680", "bvoc_ppm", false, 0.01);   // sent in 0.01 ppm
+        } else if (id == RK_OBJ_COUNT32) {
+            add(p, &k, max, "_bme680", "gas_ohm", false, 1.0);
+        }
+    }
+    return k;
 }
 
 int nodes_metrics(const char *name, const rk_obj_t *o, int n, nodes_metric_t *out, int max)
@@ -87,10 +117,9 @@ int nodes_metrics(const char *name, const rk_obj_t *o, int n, nodes_metric_t *ou
         if (o[i].id == RK_OBJ_LAYOUT) {
             continue;
         }
-        const char *q = quantity(o[i].id);
-        const char *suf[8];
-        int np = positions(layout, o[i].id, suf, 8);
-        if (!q || o[i].index >= np) {
+        pos_t p[8];
+        int np = positions(layout, o[i].id, p, 8);
+        if (o[i].index >= np) {
             return -1;   // an object that the layout does not have
         }
         if (!o[i].valid) {
@@ -99,18 +128,21 @@ int nodes_metrics(const char *name, const rk_obj_t *o, int n, nodes_metric_t *ou
         if (k >= max) {
             return -1;
         }
-        int w = snprintf(out[k].key, sizeof(out[k].key), "%s%s.%s", name, suf[o[i].index], q);
+        const pos_t *ps = &p[o[i].index];
+        int w = snprintf(out[k].key, sizeof(out[k].key), "%s%s.%s", name, ps->suf, ps->q);
         if (w < 0 || (size_t)w >= sizeof(out[k].key)) {
             return -1;
         }
-        out[k].value = (float)o[i].value;
+        out[k].value = (float)(o[i].value * ps->unit);
+        out[k].state = ps->state;
         k++;
     }
     // each position of the layout must be there (the node sends "no value" for a missing one)
-    static const uint8_t ids[] = {RK_OBJ_TEMPERATURE, RK_OBJ_HUMIDITY, RK_OBJ_PRESSURE};
+    static const uint8_t ids[] = {RK_OBJ_TEMPERATURE, RK_OBJ_HUMIDITY, RK_OBJ_PRESSURE,
+                                  RK_OBJ_COUNT8,      RK_OBJ_COUNT16,  RK_OBJ_COUNT32};
     for (size_t j = 0; j < sizeof(ids); j++) {
-        const char *suf[8];
-        int want = positions(layout, ids[j], suf, 8), got = 0;
+        pos_t p[8];
+        int want = positions(layout, ids[j], p, 8), got = 0;
         for (int i = 0; i < n; i++) {
             got += o[i].id == ids[j];
         }

@@ -17,6 +17,9 @@
 
 #include "battery.h"
 #include "display.h"
+#ifdef RK_BSEC
+#include "iaq.h"
+#endif
 #include "nodelogic.h"
 #include "ow.h"
 #include "rk_bthome.h"
@@ -49,6 +52,7 @@ typedef struct {
     bool has_press;
     bool used;              // in the layout (ready at start)
     bool ok;                // last reading valid
+    bool bsec;              // BME680 driven by BSEC (src/iaq.c), not by the Zephyr driver
     float t, rh, p_hpa;
 } air_t;
 
@@ -62,6 +66,7 @@ static air_t air[] = {
      RK_LAYOUT_BME680, true},
 };
 #define N_AIR ARRAY_SIZE(air)
+#define AIR_BME680 2   // index of the BME680 in air[]
 
 // BH1750 (XIAO Logger HAT): i2c22, then i2c30; the first ready one at start
 static const struct device *const lux_cand[] = {AIR_DEV(bh1750), AIR_DEV(bh1750_b)};
@@ -88,6 +93,7 @@ static struct {
     uint8_t battery;
     uint8_t seconds;
     uint16_t capacity_mah;   // "rk/cap": capacity of the cell (printed on it)
+    uint8_t iaq_lp;          // "rk/iaqm": BSEC sample period 0 = ULP 300 s, 1 = LP 3 s
 } cfg = {.interval_s = 60};
 
 static K_SEM_DEFINE(kick, 0, 1);       // measure now (shell "rk send", new interval)
@@ -146,6 +152,8 @@ static int set_cb(const char *name, size_t len, settings_read_cb read_cb, void *
         read_cb(arg, &cfg.seconds, 1);
     } else if (!strcmp(name, "cap") && len == sizeof(uint16_t)) {
         read_cb(arg, &cfg.capacity_mah, sizeof(uint16_t));
+    } else if (!strcmp(name, "iaqm") && len == 1) {
+        read_cb(arg, &cfg.iaq_lp, 1);
     } else if (!strcmp(name, "tz") && len == sizeof(rk_time_t)) {
         have_tz = read_cb(arg, &saved_tz, sizeof(rk_time_t)) == sizeof(rk_time_t);
     }
@@ -165,8 +173,24 @@ static void save_counter(uint32_t v)
 
 // ------------------------------------------------------------------ measurement
 
+#ifdef RK_BSEC
+static iaq_values_t iv;   // last BSEC values (read_air)
+static bool iv_ok;
+#endif
+
 static void read_air(air_t *a)
 {
+#ifdef RK_BSEC
+    if (a->bsec) {
+        iaq_get(&iv);
+        iv_ok = nl_bsec_fresh(iv.at_ms, k_uptime_get(), iaq_period_s());
+        a->ok = iv_ok;
+        a->t = iv.t;
+        a->rh = iv.rh;
+        a->p_hpa = iv.p_hpa;
+        return;
+    }
+#endif
     struct sensor_value t, h, p;
     a->ok = a->used && sensor_sample_fetch(a->dev) == 0 &&
             sensor_channel_get(a->dev, SENSOR_CHAN_AMBIENT_TEMP, &t) == 0 &&
@@ -222,6 +246,9 @@ static uint16_t layout(void)
         if (air[i].used) {
             l |= air[i].bit;
         }
+        if (air[i].bsec) {
+            l |= RK_LAYOUT_BSEC;
+        }
     }
     return l;
 }
@@ -256,9 +283,24 @@ static size_t make_objects(uint8_t *b, size_t len)
     if (lux_dev) {
         n += rk_bthome_put(b + n, len - n, RK_OBJ_ILLUMINANCE, lux, lux_ok);
     }
+#ifdef RK_BSEC
+    bool bsec = air[AIR_BME680].bsec;   // protocol/README.md "BME680 with BSEC": counts, factor 1
+    if (bsec) {
+        n += rk_bthome_put(b + n, len - n, RK_OBJ_COUNT8, iv.accuracy, iv_ok);
+    }
+#endif
     if (cfg.battery) {
         n += rk_bthome_put(b + n, len - n, RK_OBJ_VOLTAGE, batt_mv / 1000.0, batt_mv > 0);
     }
+#ifdef RK_BSEC
+    if (bsec) {
+        const float c16[] = {iv.iaq, iv.static_iaq, iv.co2eq_ppm, iv.bvoc_ppm * 100.0f};   // bVOC: 0.01 ppm
+        for (size_t i = 0; i < ARRAY_SIZE(c16); i++) {
+            n += rk_bthome_put(b + n, len - n, RK_OBJ_COUNT16, nl_count_clamp(c16[i], NL_COUNT16_MAX), iv_ok);
+        }
+        n += rk_bthome_put(b + n, len - n, RK_OBJ_COUNT32, nl_count_clamp(iv.gas_ohm, NL_COUNT32_MAX), iv_ok);
+    }
+#endif
     n += rk_bthome_put(b + n, len - n, RK_OBJ_LAYOUT, layout(), true);
     return n;
 }
@@ -462,7 +504,7 @@ static void send_measurement(void)
         LOG_WRN("event=no_key hint=\"rk key <32 hex characters> from 'node add' on the hub\"");
         return;
     }
-    uint8_t objs[48], svc[72];
+    uint8_t objs[RK_OBJ_BYTES_MAX], svc[RK_OBJ_BYTES_MAX + 16];   // svc: UUID, info, counter, MIC
     size_t on = make_objects(objs, sizeof(objs));
     cfg.counter++;
     if (cfg.counter >= cfg.saved_counter + CTR_STEP) {
@@ -633,6 +675,36 @@ static int cmd_capacity(const struct shell *sh, size_t argc, char **argv)
     return r;
 }
 
+static int cmd_iaq(const struct shell *sh, size_t argc, char **argv)
+{
+    if (!strcmp(argv[1], "save")) {
+#ifdef RK_BSEC
+        int r = iaq_save();
+        shell_print(sh, "BSEC state %s (%d)", r ? "NOT saved" : "saved", r);
+        return r;
+#else
+        shell_error(sh, "no BSEC in this build");
+        return -ENOTSUP;
+#endif
+    }
+    if (strcmp(argv[1], "ulp") && strcmp(argv[1], "lp")) {
+        shell_error(sh, "ulp, lp or save");
+        return -EINVAL;
+    }
+    // save the BSEC state first: the restart would lose up to 4 h of learning
+#ifdef RK_BSEC
+    iaq_save();
+#endif
+    cfg.iaq_lp = !strcmp(argv[1], "lp");
+    int r = settings_save_one("rk/iaqm", &cfg.iaq_lp, 1);
+    if (r) {
+        shell_error(sh, "save failed: %d", r);
+    } else {
+        shell_print(sh, "BSEC %s - restart the node (kernel reboot cold)", cfg.iaq_lp ? "LP 3 s" : "ULP 300 s");
+    }
+    return r;
+}
+
 static int cmd_send(const struct shell *sh, size_t argc, char **argv)
 {
     k_sem_give(&kick);
@@ -695,6 +767,9 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
             shell_print(sh, "%-9s not used (not ready at start)", air[i].name);
         } else if (!air[i].ok) {
             shell_print(sh, "%-9s no value", air[i].name);
+        } else if (air[i].bsec) {
+            shell_print(sh, "%-9s %.2f C  %.2f %%  %.2f hPa  (BSEC)", air[i].name, (double)air[i].t,
+                        (double)air[i].rh, (double)air[i].p_hpa);
         } else if (air[i].has_press) {
             shell_print(sh, "%-9s %.2f C  %.2f %%  %.2f hPa  (%s %s)", air[i].name, (double)air[i].t,
                         (double)air[i].rh, (double)air[i].p_hpa, air_bus(&air[i]), air[i].dev->name);
@@ -703,6 +778,24 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
                         air_bus(&air[i]));
         }
     }
+#ifdef RK_BSEC
+    if (air[AIR_BME680].bsec) {
+        shell_print(sh, "iaq       %s", iaq_info());
+        if (iv.at_ms >= 0) {
+            shell_print(sh, "          IAQ %.0f (accuracy %u of 3), static IAQ %.0f, CO2 eq. %.0f ppm, bVOC eq. %.2f ppm, "
+                            "gas %.1f kOhm, %lld s ago%s%s",
+                        (double)iv.iaq, iv.accuracy, (double)iv.static_iaq, (double)iv.co2eq_ppm,
+                        (double)iv.bvoc_ppm, (double)(iv.gas_ohm / 1000.0f), (k_uptime_get() - iv.at_ms) / 1000,
+                        iv.stabilized ? "" : ", NOT STABILIZED", iv.run_in_done ? "" : ", run-in ongoing");
+        } else {
+            shell_print(sh, "          no result yet (first after up to %d s)", iaq_period_s());
+        }
+    } else {
+        shell_print(sh, "iaq       %s, mode %s", iaq_info(), cfg.iaq_lp ? "lp" : "ulp");
+    }
+#else
+    shell_print(sh, "iaq       not in this build (no BSEC3, node/README.md)");
+#endif
     shell_print(sh, "ds18b20   %d in the layout, %d on the bus (1-Wire master: %s)", ow_used, ow.found_total,
                 w1 ? bus_of(w1) : "none");
     for (int i = 0; i < ow.n; i++) {
@@ -732,6 +825,8 @@ SHELL_SUBCMD_ADD((rk), selftest, NULL, "AES-CCM against the BTHome example", cmd
 SHELL_SUBCMD_ADD((rk), display, NULL, "on|off  display and time reply (restart)", cmd_display, 2, 0);
 SHELL_SUBCMD_ADD((rk), battery, NULL, "on|off  battery measurement (restart)", cmd_battery, 2, 0);
 SHELL_SUBCMD_ADD((rk), seconds, NULL, "on|off  display each second", cmd_seconds, 2, 0);
+SHELL_SUBCMD_ADD((rk), iaq, NULL, "ulp|lp|save  BSEC sample period 300 s or 3 s (restart), save the state", cmd_iaq,
+                 2, 0);
 SHELL_SUBCMD_ADD((rk), capacity, NULL, "<mAh>  capacity of the cell (printed on it)", cmd_capacity, 2, 0);
 SHELL_CMD_REGISTER(rk, &rk_cmds, "raumklima node", NULL);
 
@@ -757,7 +852,17 @@ int main(void)
     }
     LOG_INF("event=start selftest=%d key=%s counter=%u interval_s=%u", rk_selftest(rk_ccm_psa),
             cfg.have_key ? "set" : "missing", cfg.counter, cfg.interval_s);
+#ifdef RK_BSEC
+    // BME680 with BSEC: src/iaq.c drives it; the Zephyr BME680 driver does not touch it again
+    if (iaq_start(cfg.iaq_lp) == 0) {
+        air[AIR_BME680].bsec = true;
+        air[AIR_BME680].used = true;
+    }
+#endif
     for (size_t i = 0; i < N_AIR; i++) {
+        if (air[i].bsec) {
+            continue;
+        }
         for (size_t c = 0; c < ARRAY_SIZE(air[i].cand) && !air[i].dev; c++) {
             // ready AND a first measurement: device_is_ready() alone is not enough - the Zephyr
             // BME680 driver was "ready" at 0x76 with a BME280 there (2026-12-05)

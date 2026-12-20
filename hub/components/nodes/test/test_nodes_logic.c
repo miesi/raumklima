@@ -62,6 +62,44 @@ int main(void)
           n > 3 ? m[3].key : "");
     rk_obj_t g2[] = {{RK_OBJ_TEMPERATURE, 0, true, 22.0}, {RK_OBJ_ILLUMINANCE, 0, true, 5}, {RK_OBJ_LAYOUT, 0, true, 0x01}};
     CHECK(nodes_metrics("x", g2, 3, m, 16) == -1, "illuminance without bit 8");
+    // BME680 with BSEC (bit 9): accuracy (state), IAQ, static IAQ, CO2 eq., TVOC eq., gas
+    rk_obj_t h[] = {{RK_OBJ_TEMPERATURE, 0, true, 22.0}, {RK_OBJ_HUMIDITY, 0, true, 47},
+                    {RK_OBJ_PRESSURE, 0, true, 981.5},   {RK_OBJ_COUNT8, 0, true, 1},
+                    {RK_OBJ_COUNT16, 0, true, 57},       {RK_OBJ_COUNT16, 1, true, 61},
+                    {RK_OBJ_COUNT16, 2, true, 612},      {RK_OBJ_COUNT16, 3, false, 0},
+                    {RK_OBJ_COUNT32, 0, true, 123456},   {RK_OBJ_LAYOUT, 0, true, 0x204}};
+    n = nodes_metrics("bad", h, 10, m, 16);
+    const char *want_h[] = {"bad_bme680.temperature_c", "bad_bme680.humidity_pct", "bad_bme680.pressure_hpa",
+                            "bad_bme680.iaq_accuracy",  "bad_bme680.iaq",          "bad_bme680.static_iaq",
+                            "bad_bme680.co2eq_ppm",     "bad_bme680.gas_ohm"};
+    CHECK(n == 8, "bsec count %d", n);
+    for (int i = 0; i < 8 && i < n; i++) {
+        CHECK(strcmp(m[i].key, want_h[i]) == 0, "bsec %d: %s", i, m[i].key);
+        CHECK(m[i].state == (i == 3), "bsec state %d", i);
+    }
+    CHECK(n == 8 && m[6].value == 612.0f && m[7].value == 123456.0f, "bsec values");
+    // breath VOC eq. is the 4th count16, in 0.01 ppm
+    h[7].valid = true;
+    h[7].value = 345;
+    n = nodes_metrics("bad", h, 10, m, 16);
+    CHECK(n == 9 && strcmp(m[7].key, "bad_bme680.bvoc_ppm") == 0 && m[7].value > 3.449f && m[7].value < 3.451f,
+          "bvoc %d %s %f", n, n > 7 ? m[7].key : "", n > 7 ? (double)m[7].value : 0.0);
+    // BSEC objects without bit 9, or with a count16 missing: refused
+    h[9].value = 0x04;
+    CHECK(nodes_metrics("x", h, 10, m, 16) == -1, "bsec objects without bit 9");
+    h[9].value = 0x204;
+    rk_obj_t h2[] = {{RK_OBJ_TEMPERATURE, 0, true, 22.0}, {RK_OBJ_HUMIDITY, 0, true, 47},
+                     {RK_OBJ_PRESSURE, 0, true, 981.5},   {RK_OBJ_COUNT8, 0, true, 1},
+                     {RK_OBJ_COUNT16, 0, true, 57},       {RK_OBJ_COUNT32, 0, true, 1},
+                     {RK_OBJ_LAYOUT, 0, true, 0x204}};
+    CHECK(nodes_metrics("x", h2, 7, m, 16) == -1, "bit 9 with one count16");
+    // bit 9 needs the BME680 (bit 2)
+    rk_obj_t h3[] = {{RK_OBJ_TEMPERATURE, 0, true, 22.0}, {RK_OBJ_HUMIDITY, 0, true, 47}, {RK_OBJ_COUNT8, 0, true, 1},
+                     {RK_OBJ_LAYOUT, 0, true, 0x201}};
+    CHECK(nodes_metrics("x", h3, 4, m, 16) == -1, "bit 9 without bit 2");
+    // older metrics: not a state
+    n = nodes_metrics("bad", g, 6, m, 16);
+    CHECK(n == 5 && !m[0].state, "battery is not a state");
     // buffer too small
     CHECK(nodes_metrics("x", a, 11, m, 3) == -1, "max");
     (void)k;
@@ -125,8 +163,8 @@ int main(void)
     // removed sensor: the key goes after NODES_DROP_AFTER packets without it
     nodes_keys_t ks = {0};
     char drop[NODES_KEYS_MAX][48];
-    nodes_metric_t p1[] = {{"bad_bme280.temperature_c", 21}, {"bad_bme280.humidity_pct", 40}, {"bad.battery_pct", 60}};
-    nodes_metric_t p2[] = {{"bad_bme680.temperature_c", 21}, {"bad_bme680.humidity_pct", 40}, {"bad.battery_pct", 60}};
+    nodes_metric_t p1[] = {{"bad_bme280.temperature_c", 21, false}, {"bad_bme280.humidity_pct", 40, false}, {"bad.battery_pct", 60, false}};
+    nodes_metric_t p2[] = {{"bad_bme680.temperature_c", 21, false}, {"bad_bme680.humidity_pct", 40, false}, {"bad.battery_pct", 60, false}};
     CHECK(nodes_keys_update(&ks, p1, 3, drop, NODES_KEYS_MAX) == 0 && ks.n == 3, "first packet: n %d", ks.n);
     for (int i = 1; i < NODES_DROP_AFTER; i++) {
         CHECK(nodes_keys_update(&ks, p2, 3, drop, NODES_KEYS_MAX) == 0, "packet %d without bme280", i);
@@ -137,7 +175,7 @@ int main(void)
     CHECK(ks.n == 3, "list: bme680 x 2 + battery, n %d", ks.n);
     CHECK(nodes_keys_update(&ks, p2, 3, drop, NODES_KEYS_MAX) == 0, "no second drop");
     // a key that comes back before NODES_DROP_AFTER starts again at 0
-    nodes_metric_t p3[] = {{"bad.battery_pct", 60}};
+    nodes_metric_t p3[] = {{"bad.battery_pct", 60, false}};
     for (int i = 0; i < NODES_DROP_AFTER - 1; i++) {
         nodes_keys_update(&ks, p3, 1, drop, NODES_KEYS_MAX);
     }

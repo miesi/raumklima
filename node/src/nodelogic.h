@@ -48,3 +48,12 @@ uint32_t nl_utc_now(uint32_t utc_at_sync, int64_t uptime_at_sync_ms, int64_t upt
 
 // local time (offset from the reply, the change at next_utc) as calendar fields
 void nl_local(uint32_t utc, const rk_time_t *t, struct tm *out);
+
+// BSEC values in count objects (../protocol/README.md "BME680 with BSEC"): the highest values
+// below the "no value" marker
+#define NL_COUNT16_MAX 32766.0
+#define NL_COUNT32_MAX 4294967294.0
+// v limited to 0..hi; NaN gives 0
+double nl_count_clamp(double v, double hi);
+// a BSEC result (uptime at_ms, -1: none) is fresh for 2 sample periods + 10 s
+bool nl_bsec_fresh(int64_t at_ms, int64_t now_ms, int period_s);

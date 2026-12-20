@@ -125,6 +125,22 @@ int main(void)
     CHECK(vb[19] == 0x00, "vtiled white");
     CHECK(fb_size(&f) == 8, "rows size");
 
+    // BSEC values into count objects (protocol/README.md "BME680 with BSEC")
+    CHECK(nl_count_clamp(57.4, 32766) == 57.4, "clamp in range");
+    CHECK(nl_count_clamp(-3.0, 32766) == 0, "clamp negative");
+    CHECK(nl_count_clamp(40000.0, 32766) == 32766, "clamp high");
+    CHECK(nl_count_clamp(0.0 / 0.0, 32766) == 0, "clamp NaN");
+    uint8_t ob[8];
+    CHECK(rk_bthome_put(ob, sizeof(ob), RK_OBJ_COUNT16, nl_count_clamp(1e9, NL_COUNT16_MAX), true) == 3,
+          "count16 highest value is encoded");
+    CHECK(rk_bthome_put(ob, sizeof(ob), RK_OBJ_COUNT32, nl_count_clamp(1e12, NL_COUNT32_MAX), true) == 5,
+          "count32 highest value is encoded");
+    // a BSEC result is fresh for 2 periods + 10 s
+    CHECK(!nl_bsec_fresh(-1, 1000, 300), "no result");
+    CHECK(nl_bsec_fresh(1000, 1000 + 610000, 300), "ULP 610 s");
+    CHECK(!nl_bsec_fresh(1000, 1000 + 610001, 300), "ULP old");
+    CHECK(nl_bsec_fresh(0, 16000, 3) && !nl_bsec_fresh(0, 16001, 3), "LP");
+
     printf("%s (%d failures)\n", fails ? "FAILED" : "all tests passed", fails);
     return fails ? 1 : 0;
 }

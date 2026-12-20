@@ -97,3 +97,16 @@ void nl_local(uint32_t utc, const rk_time_t *t, struct tm *out)
     time_t l = (time_t)utc + (time_t)rk_time_offset_at(t, utc) * 60;
     gmtime_r(&l, out);
 }
+
+double nl_count_clamp(double v, double hi)
+{
+    if (!(v > 0)) {   // also NaN
+        return 0;
+    }
+    return v > hi ? hi : v;
+}
+
+bool nl_bsec_fresh(int64_t at_ms, int64_t now_ms, int period_s)
+{
+    return at_ms >= 0 && now_ms - at_ms <= (2LL * period_s + 10) * 1000;
+}

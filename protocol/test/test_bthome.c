@@ -164,6 +164,32 @@ int main(void)
     k = rk_bthome_parse(b, ln, o, 8);
     CHECK(k == 1 && !o[0].valid, "illuminance no value parse");
 
+    // BME680 with BSEC (README "Objects"): accuracy, IAQ, static IAQ, CO2 eq., TVOC eq., gas
+    size_t bn2 = 0;
+    bn2 += rk_bthome_put(b + bn2, sizeof(b) - bn2, RK_OBJ_COUNT8, 3, true);
+    bn2 += rk_bthome_put(b + bn2, sizeof(b) - bn2, RK_OBJ_COUNT16, 57.4, true);
+    bn2 += rk_bthome_put(b + bn2, sizeof(b) - bn2, RK_OBJ_COUNT16, 61, true);
+    bn2 += rk_bthome_put(b + bn2, sizeof(b) - bn2, RK_OBJ_COUNT16, 612, true);
+    bn2 += rk_bthome_put(b + bn2, sizeof(b) - bn2, RK_OBJ_COUNT16, 345, true);
+    bn2 += rk_bthome_put(b + bn2, sizeof(b) - bn2, RK_OBJ_COUNT32, 123456, true);
+    hex(b, bn2, h);
+    CHECK(strcmp(h, "09033d39003d3d003d64023d59013e40e20100") == 0, "bsec objects: %s", h);
+    k = rk_bthome_parse(b, bn2, o, 8);
+    CHECK(k == 6 && o[0].id == RK_OBJ_COUNT8 && o[0].value == 3 && o[1].index == 0 && o[1].value == 57 &&
+              o[2].index == 1 && o[3].index == 2 && o[3].value == 612 && o[4].index == 3 && o[4].value == 345 &&
+              o[5].id == RK_OBJ_COUNT32 && o[5].value == 123456,
+          "bsec objects parse k=%d", k);
+    bn2 = rk_bthome_put(b, sizeof(b), RK_OBJ_COUNT8, 0, false);
+    bn2 += rk_bthome_put(b + bn2, sizeof(b) - bn2, RK_OBJ_COUNT16, 0, false);
+    bn2 += rk_bthome_put(b + bn2, sizeof(b) - bn2, RK_OBJ_COUNT32, 0, false);
+    hex(b, bn2, h);
+    CHECK(strcmp(h, "09ff3dff7f3effffffff") == 0, "bsec no value: %s", h);
+    k = rk_bthome_parse(b, bn2, o, 8);
+    CHECK(k == 3 && !o[0].valid && !o[1].valid && !o[2].valid, "bsec no value parse k=%d", k);
+    CHECK(rk_bthome_put(b, sizeof(b), RK_OBJ_COUNT16, 32767, true) == 0, "count16 on the marker");
+    CHECK(rk_bthome_put(b, sizeof(b), RK_OBJ_COUNT16, 32766, true) == 3, "count16 highest value");
+    CHECK(rk_bthome_put(b, sizeof(b), RK_OBJ_COUNT16, -1, true) == 0, "count16 negative");
+
     // time reply (README "Time reply"): object bytes, little endian
     size_t tn = 0;
     tn += rk_bthome_put(b + tn, sizeof(b) - tn, RK_OBJ_TIMESTAMP, 1764950400, true);

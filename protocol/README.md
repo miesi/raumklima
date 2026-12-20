@@ -35,6 +35,8 @@ directory. Test vectors make sure that the two sides agree.
   Coded PHY comes after the range test.
 - One AD structure: service data, UUID 0xFCD2, BTHome v2, encrypted (device information byte
   `0x41`).
+- At most 96 bytes of objects in one packet (`RK_OBJ_BYTES_MAX`, buffer size of node and hub;
+  2026-12-20: node 2 with BSEC needs 47 bytes).
 - The node address is its BLE random static address. The nonce has the address in the order
   that people read it: `54:48:E6:8F:80:A5` gives `54 48 E6 8F 80 A5`. A BLE stack keeps the
   address in the opposite byte order.
@@ -51,13 +53,17 @@ of the object IDs, as BTHome requires):
 | humidity | 0x03 | uint16, 0.01 % | SHT4x, BME280, BME680 |
 | pressure | 0x04 | uint24, 0.01 hPa | BME280, BME680 |
 | illuminance | 0x05 | uint24, 0.01 lx | BH1750 |
+| count | 0x09 | uint8 | BME680 with BSEC: IAQ accuracy (0 to 3) |
 | voltage | 0x0C | uint16, 0.001 V | node with a battery |
 | moisture | 0x14 | uint16, 0.01 % | Chirp |
+| count | 0x3D | uint16 | BME680 with BSEC: IAQ, static IAQ, CO2 equivalent (ppm), breath VOC equivalent (0.01 ppm) |
+| count | 0x3E | uint32 | BME680 with BSEC: gas resistance (ohm) |
 | layout | 0xF0 | uint16, bit mask | always, as the last object |
 
 - The layout object tells the hub which sensors the node has. Thus the hub knows the sensor
   of each position. Bits: 0 = SHT4x, 1 = BME280, 2 = BME680, 4 and 5 = number of DS18B20
-  (0 to 3), 6 = battery and voltage, 7 = Chirp, 8 = BH1750 (2026-12-16), 15 = the node wants
+  (0 to 3), 6 = battery and voltage, 7 = Chirp, 8 = BH1750 (2026-12-16), 9 = BSEC values of the BME680 (2026-12-20,
+  only with bit 2), 15 = the node wants
   a time reply (it has a
   display; version 1, "Time reply"). Bit 15 is a flag, not a sensor. BTHome calls the object ID 0xF0 "device type
   id". We use it for the layout. This is our rule, not a BTHome rule.
@@ -65,12 +71,31 @@ of the object IDs, as BTHome requires):
   DS18B20) gives 4 temperatures: SHT4x, BME280, DS18B20 1, DS18B20 2.
 - The DS18B20 are in the order of their ROM ID, from low to high.
 - A sensor that is in the layout but has no value sends the "no value" marker: `0x7FFF`
-  (2 bytes), `0xFFFFFF` (pressure, illuminance), `0xFF` (battery). Thus the positions do not
-  move.
+  (2 bytes), `0xFFFFFF` (pressure, illuminance), `0xFF` (battery, IAQ accuracy), `0xFFFFFFFF`
+  (gas resistance). Thus the positions do not move.
 - Illuminance (2026-12-16): VERIFIED with bthome.io/format (2026-12-16): object 0x05,
   uint24, factor 0.01, unit lx. The highest value is 167772.14 lx; 0xFFFFFF is "no value".
-- The BME680 gas resistance is not sent in version 0: BTHome has no object for it, and the
-  node has no BSEC.
+- BME680 with BSEC (layout bit 9, 2026-12-20, Thomas: "CO2 aequivalent und tvoc mindestens"):
+  - The node calculates the values with the Bosch BSEC3 library (IAQ solution, BME680 config
+    3.3 V, 4 days history). The objects: count 0x09 = IAQ accuracy; 4 x count 0x3D = IAQ,
+    static IAQ, CO2 equivalent in ppm, breath VOC equivalent in 0.01 ppm, in this order; count
+    0x3E = gas resistance in ohm.
+  - BSEC3 has no TVOC equivalent for the BME680: `BSEC_OUTPUT_TVOC_EQUIVALENT` is for the
+    BME690 in LP mode only; the BME680 has `BSEC_OUTPUT_BREATH_VOC_EQUIVALENT`, 0 to 1000 ppm
+    (VERIFIED: BSEC Integration Guide AN011-3301-00, 2026-06-04, output table p. 9-10; a
+    subscription with the TVOC output gave `BSEC_E_CONFIG_FEATUREMISMATCH` (-35) on node 2,
+    2026-12-20). 0.01 ppm: the typical indoor values are less than 10 ppm (ASSUMPTION); the
+    highest value is 327.66 ppm.
+  - Why count objects: BTHome has co2 (0x12, ppm) and tvoc (0x13, ug/m3) (VERIFIED:
+    bthome.io/format, 2026-12-20). The BSEC values are estimates from the gas resistance: the
+    CO2 equivalent is not a CO2 measurement, and the TVOC equivalent is in ppb, not in ug/m3
+    (VERIFIED: `bsec_datatypes.h` of BSEC 3, `BSEC_OUTPUT_TVOC_EQUIVALENT` "TVOC Equivalent in
+    ppb"; the breath VOC equivalent is in ppm). A BTHome receiver (for example Home Assistant) would show them as a measured CO2 and
+    a TVOC in a wrong unit. A count has no unit. The hub knows the meaning from the layout.
+    This is our rule, not a BTHome rule.
+  - Values above the highest value of the object are sent as the highest value.
+  - Without BSEC in the node firmware (the BSEC binary is not in the repository), the node does
+    not set bit 9. Before the first BSEC result, it sends "no value".
 - The water level (TMAG5273) comes with the indoor node. Its object ID is not decided.
 
 ## Counter and repetition
@@ -100,6 +125,8 @@ of the object IDs, as BTHome requires):
   - SHT4x: `<name>.temperature_c`, `<name>.humidity_pct`.
   - BME280 and BME680: `<name>_bme280.temperature_c`, `.humidity_pct`, `.pressure_hpa`, the
     same with `_bme680`.
+  - BME680 with BSEC (bit 9): `<name>_bme680.iaq`, `.static_iaq`, `.co2eq_ppm`, `.bvoc_ppm`,
+    `.gas_ohm` and the state `.iaq_accuracy` (the names of the BSEC values of the hub sensors).
   - DS18B20: `<name>_ow1.temperature_c` to `<name>_ow3.temperature_c`.
   - Others: `<name>.battery_pct`, `<name>.voltage_v`, `<name>.moisture_pct`,
     `<name>.illuminance_lx` (BH1750).
