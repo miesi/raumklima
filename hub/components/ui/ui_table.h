@@ -35,6 +35,20 @@ typedef struct {
 // max). If the text has more lines, the last row is the span "...".
 int ui_table_layout(const char *text, size_t len, ui_row_t *rows, int max, ui_width_fn width, void *ctx);
 
+// Sub-pages (docs/plan.md "Sub-pages"): the text of a page flows into table columns of at most
+// `rows` rows. A line ends at '\n' or '\f'; '\f' also ends the table column, but never makes an
+// empty one. Two table columns are one sub-page.
+#define UI_TABLE_COLS_MAX 8   // 4 sub-pages
+
+typedef struct {
+    const char *text;   // into the text, not terminated; no '\f' in it
+    size_t len;
+    bool more;          // the text has more rows than the max table columns can show
+} ui_col_t;
+
+// Returns the number of table columns (at most max).
+int ui_table_columns(const char *text, size_t len, int rows, ui_col_t *cols, int max);
+
 // Name, number and unit of a metric. quantity = key without "<instance>.", for example
 // "temperature_c" or "ow1.temperature_c". state = state value. Returns false for a state
 // without a unit (counter, accuracy): show it as a string, not as a measured value.

@@ -227,3 +227,13 @@ int rk_time_offset_at(const rk_time_t *t, uint32_t utc)
 {
     return (t->next_utc != RK_TIME_NONE && utc >= t->next_utc) ? t->next_off_min : t->off_min;
 }
+
+const char *rk_reset_cause_text(int code)
+{
+    static const char *const t[] = {"power-on", "reset pin", "software", "watchdog",
+                                    "CPU lockup", "debugger", "wake-up", "other"};
+    if (code < 0 || code >= (int)(sizeof(t) / sizeof(t[0]))) {
+        return "unknown";
+    }
+    return t[code];
+}

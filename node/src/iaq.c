@@ -15,6 +15,8 @@
 #include "bsec_datatypes.h"
 #include "bsec_interface.h"
 #include "iaq.h"
+#include "nodelogic.h"
+#include "nvm.h"
 
 LOG_MODULE_REGISTER(bsec, LOG_LEVEL_INF);
 
@@ -52,6 +54,7 @@ static iaq_values_t vals = {.at_ms = -1};
 static bool running, lp_mode;
 static char info[56] = "not started";
 static int64_t saved_ms;
+static int saved_acc = -1;   // IAQ accuracy at the last save, -1: no result yet
 
 // states from the settings ("bsec/s680", "bsec/s690"): a state is for one chip type only
 static uint8_t state_in[2][BSEC_MAX_STATE_BLOB_SIZE];
@@ -131,13 +134,16 @@ static int save_locked(void)
         LOG_WRN("event=state_save_failed call=bsec_get_state result=%d", r);
         return -EIO;
     }
-    int e = settings_save_one(chip == IAQ_BME690 ? "bsec/s690" : "bsec/s680", st, len);
+    int e = nvm_save(chip == IAQ_BME690 ? "bsec/s690" : "bsec/s680", st, len);
     if (e) {
         LOG_ERR("event=state_save_failed result=%d", e);
         return e;
     }
     saved_ms = k_uptime_get();
-    LOG_INF("event=state_saved bytes=%u", len);
+    if (vals.at_ms >= 0) {
+        saved_acc = vals.accuracy;
+    }
+    LOG_INF("event=state_saved bytes=%u accuracy=%d", len, saved_acc);
     return 0;
 }
 
@@ -305,7 +311,12 @@ static void bsec_thread(void *a, void *b, void *c)
             }
             next_ms = st.next_call / 1000000LL;
         }
-        if (k_uptime_get() - saved_ms > SAVE_MS) {
+        // each 4 h, and when the accuracy goes up (README "BSEC"); the first result after the
+        // start only sets the reference
+        if (vals.at_ms >= 0 && saved_acc < 0) {
+            saved_acc = vals.accuracy;
+        }
+        if (nl_bsec_save_due(vals.at_ms >= 0 ? vals.accuracy : 255, saved_acc, k_uptime_get() - saved_ms, SAVE_MS)) {
             save_locked();
         }
         k_mutex_unlock(&lock);

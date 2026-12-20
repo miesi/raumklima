@@ -92,6 +92,11 @@ static void publish_self(void)
 {
     metrics_publish_state("hub.uptime_s", esp_timer_get_time() / 1000000);
     metrics_publish_state("hub.reset_reason", esp_reset_reason());
+    uint32_t erases;
+    int pages;
+    if (appcfg_nvs_erases(&erases, &pages)) {
+        metrics_publish_state("hub.nvs_erases", erases);   // docs/plan.md "Wear counters of the hub"
+    }
     metrics_publish("hub.heap_free_bytes", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     knx_status_t ks;
     knx_get_status(&ks);

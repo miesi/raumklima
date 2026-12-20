@@ -190,6 +190,55 @@ int main(void)
     CHECK(rk_bthome_put(b, sizeof(b), RK_OBJ_COUNT16, 32766, true) == 3, "count16 highest value");
     CHECK(rk_bthome_put(b, sizeof(b), RK_OBJ_COUNT16, -1, true) == 0, "count16 negative");
 
+    // node status and wear (README "Node status", "Wear counters"): codes with text, the
+    // largest node packet fits into RK_OBJ_BYTES_MAX
+    CHECK(strcmp(rk_reset_cause_text(RK_RESET_POWER_ON), "power-on") == 0, "reset text 0");
+    CHECK(strcmp(rk_reset_cause_text(RK_RESET_SOFTWARE), "software") == 0, "reset text 2");
+    CHECK(strcmp(rk_reset_cause_text(RK_RESET_OTHER), "other") == 0, "reset text 7");
+    CHECK(strcmp(rk_reset_cause_text(8), "unknown") == 0, "reset text 8");
+    CHECK(strcmp(rk_reset_cause_text(-1), "unknown") == 0, "reset text -1");
+    {
+        // SHT4x, BME280, BME690 + BSEC, 3 DS18B20, battery, BH1750, node status, wear
+        uint8_t big[RK_OBJ_BYTES_MAX];
+        size_t m = 0;
+        m += rk_bthome_put(big + m, sizeof(big) - m, RK_OBJ_BATTERY, 80, true);
+        for (int i = 0; i < 6; i++) {
+            m += rk_bthome_put(big + m, sizeof(big) - m, RK_OBJ_TEMPERATURE, 21.5, true);
+        }
+        for (int i = 0; i < 3; i++) {
+            m += rk_bthome_put(big + m, sizeof(big) - m, RK_OBJ_HUMIDITY, 45, true);
+        }
+        for (int i = 0; i < 2; i++) {
+            m += rk_bthome_put(big + m, sizeof(big) - m, RK_OBJ_PRESSURE, 980, true);
+        }
+        m += rk_bthome_put(big + m, sizeof(big) - m, RK_OBJ_ILLUMINANCE, 30, true);
+        m += rk_bthome_put(big + m, sizeof(big) - m, RK_OBJ_COUNT8, 1, true);                // accuracy
+        m += rk_bthome_put(big + m, sizeof(big) - m, RK_OBJ_COUNT8, RK_RESET_PIN, true);     // reset cause
+        m += rk_bthome_put(big + m, sizeof(big) - m, RK_OBJ_VOLTAGE, 4.05, true);
+        for (int i = 0; i < 4; i++) {
+            m += rk_bthome_put(big + m, sizeof(big) - m, RK_OBJ_COUNT16, 100, true);
+        }
+        m += rk_bthome_put(big + m, sizeof(big) - m, RK_OBJ_COUNT32, 55300, true);         // gas
+        m += rk_bthome_put(big + m, sizeof(big) - m, RK_OBJ_COUNT32, 7731, true);          // uptime
+        m += rk_bthome_put(big + m, sizeof(big) - m, RK_OBJ_COUNT32, 11, true);            // display full
+        m += rk_bthome_put(big + m, sizeof(big) - m, RK_OBJ_COUNT32, 321, true);           // display partial
+        m += rk_bthome_put(big + m, sizeof(big) - m, RK_OBJ_COUNT32, 4294967294.0, true);  // NVM writes
+        size_t lm = rk_bthome_put(big + m, sizeof(big) - m, RK_OBJ_LAYOUT,
+                                  RK_LAYOUT_SHT4X | RK_LAYOUT_BME280 | RK_LAYOUT_BME690 | RK_LAYOUT_BSEC |
+                                      (3 << RK_LAYOUT_OW_SHIFT) | RK_LAYOUT_BATTERY | RK_LAYOUT_BH1750 |
+                                      RK_LAYOUT_NODE_STATUS | RK_LAYOUT_WEAR,
+                                  true);
+        CHECK(lm == 3, "largest packet: layout does not fit, %u bytes before it", (unsigned)m);
+        rk_obj_t bo[RK_OBJ_BYTES_MAX / 2];
+        k = rk_bthome_parse(big, m + lm, bo, (int)(sizeof(bo) / sizeof(bo[0])));
+        // 0 battery, 1-6 temperature, 7-9 humidity, 10-11 pressure, 12 illuminance, 13-14 count8,
+        // 15 voltage, 16-19 count16, 20-24 count32, 25 layout
+        CHECK(k == 26 && bo[14].id == RK_OBJ_COUNT8 && bo[14].index == 1 && bo[14].value == RK_RESET_PIN &&
+                  bo[21].id == RK_OBJ_COUNT32 && bo[21].index == 1 && bo[21].value == 7731 &&
+                  bo[24].value == 4294967294.0 && bo[25].id == RK_OBJ_LAYOUT && bo[25].value == 0x1F73,
+              "largest packet parse k=%d", k);
+    }
+
     // time reply (README "Time reply"): object bytes, little endian
     size_t tn = 0;
     tn += rk_bthome_put(b + tn, sizeof(b) - tn, RK_OBJ_TIMESTAMP, 1764950400, true);

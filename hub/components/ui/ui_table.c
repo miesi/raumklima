@@ -79,6 +79,46 @@ int ui_table_layout(const char *text, size_t len, ui_row_t *rows, int max, ui_wi
     return n;
 }
 
+int ui_table_columns(const char *text, size_t len, int rows, ui_col_t *cols, int max)
+{
+    int n = 0, cur_rows = 0;
+    size_t start = 0, end = 0, i = 0;
+    while (i < len) {
+        if (text[i] == '\f') {
+            if (cur_rows > 0) {
+                cols[n++] = (ui_col_t){text + start, end - start, false};
+                cur_rows = 0;
+            }
+            i++;
+            continue;
+        }
+        size_t e = i;
+        while (e < len && text[e] != '\n' && text[e] != '\f') {
+            e++;
+        }
+        if (cur_rows == rows) {
+            cols[n++] = (ui_col_t){text + start, end - start, false};
+            cur_rows = 0;
+        }
+        if (cur_rows == 0) {
+            if (n == max) {
+                if (n > 0) {
+                    cols[n - 1].more = true;
+                }
+                return n;
+            }
+            start = i;
+        }
+        cur_rows++;
+        end = e;
+        i = e < len && text[e] == '\n' ? e + 1 : e;
+    }
+    if (cur_rows > 0) {
+        cols[n++] = (ui_col_t){text + start, end - start, false};
+    }
+    return n;
+}
+
 typedef struct {
     const char *suffix;
     const char *unit;

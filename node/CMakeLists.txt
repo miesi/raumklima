@@ -29,6 +29,7 @@ target_sources(app PRIVATE
     src/lcdtest.c
     src/epdtest.c
     src/nodelogic.c
+    src/nvm.c
     src/fb.c
     ${P}/src/rk_bthome.c
     ${P}/src/rk_ccm_psa.c

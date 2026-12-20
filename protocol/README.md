@@ -36,7 +36,13 @@ directory. Test vectors make sure that the two sides agree.
 - One AD structure: service data, UUID 0xFCD2, BTHome v2, encrypted (device information byte
   `0x41`).
 - At most 96 bytes of objects in one packet (`RK_OBJ_BYTES_MAX`, buffer size of node and hub;
-  2026-12-20: node 2 with BSEC needs 47 bytes).
+  2026-12-20: node 2 with BSEC needs 47 bytes, with node status and wear 69 bytes).
+- Advertising data of the largest packet: 96 bytes of objects + 3 (UUID, device information)
+  + 4 (counter) + 4 (MIC) = 107 bytes of service data, + 2 bytes of AD header = 109 bytes. The
+  node needs `CONFIG_BT_CTLR_ADV_DATA_LEN_MAX` of 109 or more (2026-12-20: with the default,
+  the SoftDevice Controller accepted at most 62 bytes; a packet with node status and wear
+  (82 bytes) gave "adv or scan rsp data too large (82 > max 62)"). 109 bytes fit into one
+  AUX_ADV_IND packet (no chain).
 - The node address is its BLE random static address. The nonce has the address in the order
   that people read it: `54:48:E6:8F:80:A5` gives `54 48 E6 8F 80 A5`. A BLE stack keeps the
   address in the opposite byte order.
@@ -53,17 +59,18 @@ of the object IDs, as BTHome requires):
 | humidity | 0x03 | uint16, 0.01 % | SHT4x, BME280, BME680, BME690 |
 | pressure | 0x04 | uint24, 0.01 hPa | BME280, BME680, BME690 |
 | illuminance | 0x05 | uint24, 0.01 lx | BH1750 |
-| count | 0x09 | uint8 | BSEC: IAQ accuracy (0 to 3) |
+| count | 0x09 | uint8 | BSEC: IAQ accuracy (0 to 3); node status: reset cause |
 | voltage | 0x0C | uint16, 0.001 V | node with a battery |
 | moisture | 0x14 | uint16, 0.01 % | Chirp |
 | count | 0x3D | uint16 | BSEC: IAQ, static IAQ, CO2 equivalent (ppm), VOC (BME680: breath VOC equivalent, 0.01 ppm; BME690: TVOC equivalent, ppb) |
-| count | 0x3E | uint32 | BSEC: gas resistance (ohm) |
+| count | 0x3E | uint32 | BSEC: gas resistance (ohm); node status: uptime (s); wear: display full refreshes, display partial refreshes, NVM writes |
 | layout | 0xF0 | uint16, bit mask | always, as the last object |
 
 - The layout object tells the hub which sensors the node has. Thus the hub knows the sensor
   of each position. Bits: 0 = SHT4x, 1 = BME280, 2 = BME680, 4 and 5 = number of DS18B20
   (0 to 3), 6 = battery and voltage, 7 = Chirp, 8 = BH1750 (2026-12-16), 9 = BSEC values (2026-12-20: of the BME690 if
-  bit 10 is set, else of the BME680; only with bit 2 or 10), 10 = BME690 (2026-12-20), 15 = the
+  bit 10 is set, else of the BME680; only with bit 2 or 10), 10 = BME690 (2026-12-20), 11 = node
+  status, 12 = wear counters (both 2026-12-20), 15 = the
   node wants
   a time reply (it has a
   display; version 1, "Time reply"). Bit 15 is a flag, not a sensor. BTHome calls the object ID 0xF0 "device type
@@ -101,6 +108,41 @@ of the object IDs, as BTHome requires):
   - Values above the highest value of the object are sent as the highest value.
   - Without BSEC in the node firmware (the BSEC binary is not in the repository), the node does
     not set bit 9. Before the first BSEC result, it sends "no value".
+- Two or more sensors with the same object ID: the positions are in the order of the layout
+  bits, from low to high. Example: count 0x3E with bits 9, 11 and 12 = gas resistance, uptime,
+  display full refreshes, display partial refreshes, NVM writes.
+- Node status (layout bit 11, 2026-12-20, Thomas: "die node muss ihre uptime uebermitteln"):
+  - count 0x3E = time since the start of the node firmware, in s.
+  - count 0x09 = cause of the last reset. The codes are our rule (the hub has the text):
+
+    | Code | Cause |
+    |---|---|
+    | 0 | power-on or brownout (no cause in the reset register) |
+    | 1 | reset pin |
+    | 2 | software (for example `kernel reboot cold`) |
+    | 3 | watchdog |
+    | 4 | CPU lockup |
+    | 5 | debugger (for example the flash tool) |
+    | 6 | wake-up from System OFF |
+    | 7 | other |
+
+  - The node reads the reset register once at start and clears it. If the register has more
+    than one cause, the node sends the first cause of this list: watchdog, CPU lockup,
+    software, debugger, reset pin, wake-up, other.
+  - BTHome has no uptime object. The duration object 0x42 (uint24, 0.001 s) stops at about
+    4.6 hours (VERIFIED: bthome.io/format, 2026-12-20).
+- Wear counters (layout bit 12, 2026-12-20, Thomas: "wie schnell sich die komponenten ihrem
+  lebensende naehern"): 3 x count 0x3E, for the life of the node, not since the start:
+  - display full refreshes, display partial refreshes: refreshes of the node display.
+  - NVM writes: the settings writes of the node firmware (counter, BSEC state, settings). This
+    is a count of writes that the firmware asks for. The physical writes of the storage (ZMS)
+    are not visible to the firmware.
+  - The node saves the counters once per hour (Thomas, 2026-12-20). After a reset, the counts
+    of up to one hour are lost: the counters show less than the real wear.
+  - Limits (shown on the hub, not sent): RRAM of the nRF54L15: 10000 writes for each 128 bit
+    word line (VERIFIED: Nordic DevZone, thread 117729, answer of Nordic staff; ASSUMPTION
+    that it is the value of the datasheet). E-paper: about 1 million refreshes (ASSUMPTION:
+    forum and press numbers, no datasheet value for our panels found).
 - The water level (TMAG5273) comes with the indoor node. Its object ID is not decided.
 
 ## Counter and repetition
@@ -137,6 +179,10 @@ of the object IDs, as BTHome requires):
   - DS18B20: `<name>_ow1.temperature_c` to `<name>_ow3.temperature_c`.
   - Others: `<name>.battery_pct`, `<name>.voltage_v`, `<name>.moisture_pct`,
     `<name>.illuminance_lx` (BH1750).
+  - Node status (bit 11): the states `<name>.uptime_s` and `<name>.reset_reason` (the codes
+    of "Node status", not the codes of `hub.reset_reason`).
+  - Wear counters (bit 12): the states `<name>.display_full`, `<name>.display_partial`,
+    `<name>.nvm_writes`.
   - States: `<name>.rssi_dbm`, `<name>.counter`.
 - No packet for 10 minutes: warning. No packet for 30 minutes: alarm (Thomas, 2026-11-30).
 - A packet from an address that is not registered: the hub records the address once in

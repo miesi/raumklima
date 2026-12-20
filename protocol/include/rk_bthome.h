@@ -24,11 +24,11 @@ extern "C" {
 #define RK_OBJ_HUMIDITY 0x03      // uint16, 0.01 %
 #define RK_OBJ_PRESSURE 0x04      // uint24, 0.01 hPa
 #define RK_OBJ_ILLUMINANCE 0x05   // uint24, 0.01 lx
-#define RK_OBJ_COUNT8 0x09        // uint8: BSEC IAQ accuracy
+#define RK_OBJ_COUNT8 0x09        // uint8: BSEC IAQ accuracy, reset cause
 #define RK_OBJ_VOLTAGE 0x0C       // uint16, 0.001 V
 #define RK_OBJ_MOISTURE 0x14      // uint16, 0.01 %
 #define RK_OBJ_COUNT16 0x3D       // uint16: BSEC IAQ, static IAQ, CO2 eq. ppm, bVOC eq. 0.01 ppm
-#define RK_OBJ_COUNT32 0x3E       // uint32: BME680 gas resistance, ohm
+#define RK_OBJ_COUNT32 0x3E       // uint32: gas resistance (ohm), uptime (s), wear counters
 #define RK_OBJ_LAYOUT 0xF0        // uint16, our sensor bit mask (BTHome: device type id)
 
 // time reply, hub to node (README "Time reply")
@@ -49,6 +49,8 @@ extern "C" {
 #define RK_LAYOUT_BH1750 0x0100
 #define RK_LAYOUT_BSEC 0x0200     // BSEC values: of the BME690 if RK_LAYOUT_BME690, else of the BME680
 #define RK_LAYOUT_BME690 0x0400
+#define RK_LAYOUT_NODE_STATUS 0x0800   // count32 uptime s, count8 reset cause (README "Node status")
+#define RK_LAYOUT_WEAR 0x1000          // 3 x count32: display full, display partial, NVM writes
 #define RK_LAYOUT_WANT_TIME 0x8000   // flag: the node wants a time reply (version 1)
 
 #define RK_E_SHORT -1    // data too short or object cut
@@ -86,6 +88,21 @@ int rk_bthome_parse(const uint8_t *objs, size_t n, rk_obj_t *out, int max);
 // Appends one object. valid == false writes the "no value" marker. Returns the bytes written,
 // 0 if the buffer is too small, the object ID is unknown or the value is out of range.
 size_t rk_bthome_put(uint8_t *buf, size_t len, uint8_t id, double value, bool valid);
+
+// Reset cause of a node (README "Node status"): the codes of the count 0x09 of layout bit 11
+enum {
+    RK_RESET_POWER_ON = 0,   // power-on or brownout: no cause in the reset register
+    RK_RESET_PIN = 1,
+    RK_RESET_SOFTWARE = 2,
+    RK_RESET_WATCHDOG = 3,
+    RK_RESET_LOCKUP = 4,
+    RK_RESET_DEBUG = 5,
+    RK_RESET_WAKEUP = 6,   // wake-up from System OFF
+    RK_RESET_OTHER = 7,
+};
+
+// Short text of a reset cause code; "unknown" for a code that is not in the list.
+const char *rk_reset_cause_text(int code);
 
 // Replay protection on the receiver: accepts a counter only if it is more than the last one
 // that it accepted. The first counter after a start is accepted.

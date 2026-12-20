@@ -201,10 +201,16 @@ ein." Then: BME690 on node 2, BSEC each 300 s on the node (hub: 3 s).
   then a restart. Bosch: do not change the mode during the life of a sensor (VERIFIED:
   Integration Guide p. 10). Node 2: ULP (Thomas, 2026-12-20). ASSUMPTION: LP takes
   approximately 10 times the current of ULP (Bosch current values: not read).
-- State: the BSEC state (calibration) goes into the settings each 4 h, at `rk iaq save` and
-  before `rk iaq ulp|lp`; one key for each chip type (`bsec/s680`, `bsec/s690`), because a
+- State: the BSEC state (calibration) goes into the settings each 4 h, when the IAQ accuracy
+  goes up (Thomas, 2026-12-20; `nl_bsec_save_due()`), at `rk iaq save` and before
+  `rk iaq ulp|lp`; one key for each chip type (`bsec/s680`, `bsec/s690`), because a
   state is not for the other chip. At start the node loads it. A restart without a save loses
   up to 4 h of learning.
+- Accuracy 1 for a long time is normal: Bosch: "Low accuracy, to reach high accuracy (3),
+  please expose sensor once to good air (e.g. outdoor air) and bad air (e.g. box with exhaled
+  breath) for auto-trimming", "for approximately 30 minutes each" (VERIFIED: Integration
+  Guide AN011-3301-00, section 5.3.2.1, p. 51). On 2026-12-20 node 2 had accuracy 1 after
+  2 h 09 min (26 ULP results), IAQ 179, CO2 eq. 1062 ppm.
 - Meaning of the values: IAQ 0 to 500, lower is better; it is relative to the history of the
   sensor (4 days). Accuracy 0 = run-in, 3 = calibrated. The CO2 equivalent is an estimate from
   the gas resistance, not a CO2 measurement (`../hub/CLAUDE.md`: never instead of the SCD41).
@@ -220,6 +226,41 @@ ein." Then: BME690 on node 2, BSEC each 300 s on the node (hub: 3 s).
     `.static_iaq`, `.co2eq_ppm`, `.gas_ohm`, `.iaq_accuracy`, `.temperature_c`, `.humidity_pct`,
     `.pressure_hpa`.
 - Open: the values after the run-in (hours) and after the calibration (days).
+
+## Node status and wear counters (2026-12-20)
+
+Thomas, 2026-12-20: "die node muss ihre uptime uebermitteln und man muss das auf der detail
+seite sehen". Radio format: `../protocol/README.md`, "Node status" (layout bit 11) and "Wear
+counters" (layout bit 12). Each node sends both.
+
+- Uptime: `k_uptime_get()` / 1000, in s.
+- Reset cause: `hwinfo_get_reset_cause()` once at start, then `hwinfo_clear_reset_cause()`
+  (the nRF reset register keeps old causes until it is cleared). `nl_reset_code()` makes the
+  code of the protocol from the Zephyr `RESET_*` bits (host test). The nRF54L15 has no
+  power-on bit: no bit = power-on or brownout (VERIFIED: NCS v3.4.3
+  `zephyr/drivers/hwinfo/hwinfo_nrf.c` sets no `RESET_POR` and no `RESET_BROWNOUT` for it).
+- Wear counters for the life of the node: display full refreshes, display partial refreshes
+  (`display_stats()`), NVM writes. Each settings write of the firmware goes through
+  `nvm_save()`, which counts it. The counters are in the settings key `rk/wear` (3 x
+  uint32). The node saves them each hour (`nl_hour_due()`); this save is an NVM write too.
+  After a reset, up to one hour of counts is lost. The count starts at 0 with this firmware.
+- Limit of the RRAM: 10000 writes for each 128 bit word line (see the protocol README). ZMS
+  writes in a ring over its sectors (ASSUMPTION: thus one word line gets a write only after
+  the ring went round). Flashing a firmware writes the RRAM too; the firmware does not count
+  it.
+- `rk status` shows the uptime, the reset cause and the counters.
+- Test 2026-12-20, node 2 (BME690, no display):
+  - Layout 0x1f41 (bits 11 and 12 set, bit 15 not set: `rk display off`).
+  - Reset cause after the first pyOCD flash: "reset pin" (1); after the second: "software"
+    (2). On the hub: `bad.uptime_s`, `bad.reset_reason` 2, `bad.display_full` 0,
+    `bad.display_partial` 0, `bad.nvm_writes` 1 (the counter save at start).
+  - Two faults found by the test: `rk_ccm_psa()` refused more than 64 bytes of objects
+    ("event=encrypt_failed", 69 bytes), and the SoftDevice Controller accepted at most 62
+    bytes of advertising data ("adv or scan rsp data too large (82 > max 62)"). Fixed:
+    `MAX_DATA = RK_OBJ_BYTES_MAX`, `rk_selftest()` sends the largest packet there and back,
+    `CONFIG_BT_CTLR_ADV_DATA_LEN_MAX=109`.
+  - Open: the hourly save of `rk/wear` and the BSEC save when the accuracy goes up are not
+    seen yet (they need 1 hour and a change of the accuracy).
 
 ## Found on the hardware (2026-12-04)
 

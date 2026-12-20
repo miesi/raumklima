@@ -6,7 +6,9 @@
 #include "rk_bthome.h"
 
 #define ALG PSA_ALG_AEAD_WITH_SHORTENED_TAG(PSA_ALG_CCM, RK_MIC_LEN)
-#define MAX_DATA 64   // more than the objects of an extended advertising packet need
+// all object bytes of one packet (2026-12-20: 64 was less than RK_OBJ_BYTES_MAX, packets with
+// node status and wear (69 bytes) could not be encrypted)
+#define MAX_DATA RK_OBJ_BYTES_MAX
 
 int rk_ccm_psa(int encrypt, const uint8_t key[RK_KEY_LEN], const uint8_t nonce[RK_NONCE_LEN], const uint8_t *in,
                size_t len, uint8_t *out, uint8_t mic[RK_MIC_LEN])

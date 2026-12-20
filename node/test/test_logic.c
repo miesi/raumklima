@@ -151,6 +151,34 @@ int main(void)
     CHECK(!nl_bsec_fresh(1000, 1000 + 610001, 300), "ULP old");
     CHECK(nl_bsec_fresh(0, 16000, 3) && !nl_bsec_fresh(0, 16001, 3), "LP");
 
+    // reset cause (../protocol/README.md "Node status"): Zephyr RESET_* bits -> protocol code
+    CHECK(nl_reset_code(0) == RK_RESET_POWER_ON, "no bit");
+    CHECK(nl_reset_code(1u << 0) == RK_RESET_PIN, "pin");
+    CHECK(nl_reset_code(1u << 1) == RK_RESET_SOFTWARE, "software");
+    CHECK(nl_reset_code(1u << 4) == RK_RESET_WATCHDOG, "watchdog");
+    CHECK(nl_reset_code(1u << 8) == RK_RESET_LOCKUP, "lockup");
+    CHECK(nl_reset_code(1u << 5) == RK_RESET_DEBUG, "debug");
+    CHECK(nl_reset_code(1u << 7) == RK_RESET_WAKEUP, "low power wake");
+    CHECK(nl_reset_code(1u << 11) == RK_RESET_OTHER, "clock");
+    CHECK(nl_reset_code(1u << 2) == RK_RESET_POWER_ON && nl_reset_code(1u << 3) == RK_RESET_POWER_ON,
+          "brownout and POR bits");
+    // more than one: watchdog, lockup, software, debugger, pin, wake-up, other
+    CHECK(nl_reset_code((1u << 0) | (1u << 1) | (1u << 4)) == RK_RESET_WATCHDOG, "watchdog first");
+    CHECK(nl_reset_code((1u << 0) | (1u << 1) | (1u << 5)) == RK_RESET_SOFTWARE, "software before debug");
+    CHECK(nl_reset_code((1u << 0) | (1u << 5)) == RK_RESET_DEBUG, "debug before pin");
+    CHECK(nl_reset_code((1u << 0) | (1u << 11)) == RK_RESET_PIN, "pin before other");
+
+    // BSEC state save (README "BSEC"): each 4 h, or when the accuracy goes up
+    const int64_t h4 = 4LL * 3600 * 1000;
+    CHECK(!nl_bsec_save_due(1, 1, 1000, h4), "same accuracy");
+    CHECK(nl_bsec_save_due(2, 1, 1000, h4), "accuracy up");
+    CHECK(!nl_bsec_save_due(1, 2, 1000, h4), "accuracy down");
+    CHECK(nl_bsec_save_due(1, 1, h4 + 1, h4) && !nl_bsec_save_due(1, 1, h4, h4), "4 h");
+    CHECK(!nl_bsec_save_due(255, 1, 1000, h4), "no accuracy (no value)");
+
+    // hourly save of the wear counters
+    CHECK(!nl_hour_due(0, 3599999) && nl_hour_due(0, 3600000), "hour");
+
     printf("%s (%d failures)\n", fails ? "FAILED" : "all tests passed", fails);
     return fails ? 1 : 0;
 }

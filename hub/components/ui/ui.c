@@ -23,6 +23,7 @@
 #include "console_cmds.h"
 #include "epd.h"
 #include "esp_app_desc.h"
+#include "esp_attr.h"
 #include "esp_console.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
@@ -37,11 +38,13 @@
 #include "health.h"
 #include "knx.h"
 #include "nodes.h"
+#include "rk_bthome.h"
 #include "knx_proto.h"
 #include "lvgl.h"
 #include "metrics.h"
 #include "ui_table.h"
 #include "netmgr.h"
+#include "nvs.h"
 #include "sched.h"
 #include "sensors.h"
 #include "timesync.h"
@@ -66,6 +69,11 @@ static bool s_frame_new;
 static int s_partials_since_full = UI_FULL_EVERY;   // first frame is a full refresh
 static bool s_force_full;
 static int s_page;
+static int s_sub, s_sub_count = 1;
+// e-paper refreshes before this start (NVS "ui"/"epd_life", docs/plan.md "Wear counters of the hub")
+static uint32_t s_life[2];   // full, partial
+static int64_t s_life_saved_us;
+#define LIFE_SAVE_US (3600LL * 1000000)   // Thomas 2026-12-20: once per hour   // sub-page of a detail page (docs/plan.md "Sub-pages")
 
 #define CO2_BACK_STREAK 12          // plausible SCD4x readings (1 min) before the tile trusts it again
 static bool s_co2_from_scd = true;
@@ -194,7 +202,8 @@ static void build_screen(void)
             lv_label_set_long_mode(s_cell[c][r][2], LV_LABEL_LONG_MODE_CLIP);
         }
     }
-    s_pageno2 = mk_label(s_detail, &font_dejavu_14, 740, 10);   // top right: row 10 reaches y = 260
+    s_pageno2 = mk_label(s_detail, &font_dejavu_14, 0, 0);   // top right: row 10 reaches y = 260
+    lv_obj_align(s_pageno2, LV_ALIGN_TOP_RIGHT, -14, 10);     // keeps the right edge for "5/9 (2/3)"
     lv_obj_set_hidden(s_detail, true);
 
     // network-down overlay, above both pages
@@ -484,24 +493,23 @@ static void page_time(char *c0, size_t l0, char *c1, size_t l1)
 
 typedef struct {
     const char *prefix;
-    char *buf[2];
-    size_t len[2];
+    char *buf;
+    size_t len;
     int n;
 } metric_list_t;
 
-// one row "name\tnumber\tunit" for a metric, in the left table column, then in the right one
+// one row "name\tnumber\tunit" for a metric; the rows flow into the table columns
 static void add_metric_row(metric_list_t *ml, const char *quantity, const metric_t *m)
 {
     char name[METRIC_KEY_LEN], num[24];
     const char *unit;
     bool value = ui_metric_format(quantity, m->value, m->state, name, sizeof(name), num, sizeof(num), &unit);
-    int col = ml->n < UI_TABLE_ROWS - 1 ? 0 : 1;
-    char *b = ml->buf[col];
+    char *b = ml->buf;
     const char *old = metrics_is_fresh(m) ? "" : " (old)";
     if (value) {
-        snprintf(b + strlen(b), ml->len[col] - strlen(b), "%s\t%s\t%s%s\n", name, num, unit, unit[0] ? old : old + 1);
+        snprintf(b + strlen(b), ml->len - strlen(b), "%s\t%s\t%s%s\n", name, num, unit, unit[0] ? old : old + 1);
     } else {
-        snprintf(b + strlen(b), ml->len[col] - strlen(b), "%s\t%s%s\n", name, num, old);
+        snprintf(b + strlen(b), ml->len - strlen(b), "%s\t%s%s\n", name, num, old);
     }
     ml->n++;
 }
@@ -546,8 +554,8 @@ static void page_sensor(int idx, char *c0, size_t l0, char *c1, size_t l1)
         snprintf(c1, l1, "%s\nReads ok\t%" PRIu32 "\nErrors\t%" PRIu32, s->info, s->ok_count, s->err_count);
         return;
     }
-    // metrics first (left, overflow right), then the driver state at the end of the right column
-    metric_list_t ml = {.prefix = s->name, .buf = {c0, c1}, .len = {l0, l1}};
+    // metrics first (they flow into the next table columns), then the driver state
+    metric_list_t ml = {.prefix = s->name, .buf = c0, .len = l0};
     metrics_foreach(add_metric, &ml);
     snprintf(c1 + strlen(c1), l1 - strlen(c1), "%s%s\nReads ok\t%" PRIu32 "\nErrors\t%" PRIu32, c1[0] ? "\n" : "",
              s->info, s->ok_count, s->err_count);
@@ -567,8 +575,9 @@ static void add_node_metric(const metric_t *m, void *arg)
         strncmp(q, "ow", 2)) {
         return;
     }
-    if (strstr(q, "counter") || strstr(q, "rssi")) {
-        return;   // shown in the right column
+    if (!strcmp(q, "counter") || !strcmp(q, "rssi_dbm") || !strcmp(q, "uptime_s") || !strcmp(q, "reset_reason") ||
+        !strcmp(q, "display_full") || !strcmp(q, "display_partial") || !strcmp(q, "nvm_writes")) {
+        return;   // node state: after the measured values (page_node)
     }
     add_metric_row(ml, q, m);
 }
@@ -587,7 +596,7 @@ static void page_node(int idx, char *c0, size_t l0, char *c1, size_t l1)
     nodes_addr_format(in->addr, a, sizeof(a));
     snprintf(t, sizeof(t), "Node %s", in->name);
     set_text(s_title, t);
-    metric_list_t ml = {.prefix = in->name, .buf = {c0, c1}, .len = {l0, l1}};
+    metric_list_t ml = {.prefix = in->name, .buf = c0, .len = l0};
     metrics_foreach(add_node_metric, &ml);
     if (ml.n == 0) {
         strlcpy(c0, "no values yet", l0);
@@ -604,6 +613,76 @@ static void page_node(int idx, char *c0, size_t l0, char *c1, size_t l1)
              "MIC errors\t%lu\nOld\t%lu\n",
              a, st, age, rssi, (unsigned long)in->counter, (unsigned long)in->rx, (unsigned long)in->missed,
              (unsigned long)in->mic_errors, (unsigned long)in->old);
+    // node status and wear counters (protocol/README.md): only if the node sends them
+    char key[METRIC_KEY_LEN];
+    metric_t m;
+    snprintf(key, sizeof(key), "%s.uptime_s", in->name);
+    if (metrics_get(key, &m)) {
+        char up[24];
+        console_fmt_uptime(up, sizeof(up), (int64_t)m.value * 1000000, false);
+        snprintf(c1 + strlen(c1), l1 - strlen(c1), "Uptime\t%s%s\n", up, metrics_is_fresh(&m) ? "" : " (old)");
+    }
+    snprintf(key, sizeof(key), "%s.reset_reason", in->name);
+    if (metrics_get(key, &m)) {
+        snprintf(c1 + strlen(c1), l1 - strlen(c1), "Reset\t%s\n", rk_reset_cause_text((int)m.value));
+    }
+    static const char *const wear[][2] = {{"display_full", "Display full"},
+                                          {"display_partial", "Display partial"},
+                                          {"nvm_writes", "NVM writes"}};
+    for (size_t i = 0; i < sizeof(wear) / sizeof(wear[0]); i++) {
+        snprintf(key, sizeof(key), "%s.%s", in->name, wear[i][0]);
+        if (metrics_get(key, &m)) {
+            snprintf(c1 + strlen(c1), l1 - strlen(c1), "%s\t%.0f\n", wear[i][1], (double)m.value);
+        }
+    }
+}
+
+static void life_load(void)
+{
+    nvs_handle_t h;
+    size_t n = sizeof(s_life);
+    if (nvs_open("ui", NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_blob(h, "epd_life", s_life, &n) != ESP_OK || n != sizeof(s_life)) {
+            memset(s_life, 0, sizeof(s_life));
+        }
+        nvs_close(h);
+    }
+    s_life_saved_us = esp_timer_get_time();
+}
+
+// lifetime counts = saved counts + counts since the start
+static void life_counts(uint32_t *full, uint32_t *partial)
+{
+    epd_stats_t e;
+    epd_get_stats(&e);
+    *full = s_life[0] + e.full_count;
+    *partial = s_life[1] + e.partial_count;
+}
+
+static void life_publish_and_save(void)
+{
+    uint32_t v[2];
+    life_counts(&v[0], &v[1]);
+    metrics_publish_state("hub.display_full", v[0]);
+    metrics_publish_state("hub.display_partial", v[1]);
+    if (esp_timer_get_time() - s_life_saved_us < LIFE_SAVE_US) {
+        return;
+    }
+    s_life_saved_us = esp_timer_get_time();
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("ui", NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_set_blob(h, "epd_life", v, sizeof(v));
+        if (err == ESP_OK) {
+            err = nvs_commit(h);
+        }
+        nvs_close(h);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "event=epd_life_save_failed err=%s", esp_err_to_name(err));
+    } else {
+        ESP_LOGI(TAG, "event=epd_life_saved full=%" PRIu32 " partial=%" PRIu32, v[0], v[1]);
+    }
 }
 
 static void page_system(char *c0, size_t l0, char *c1, size_t l1)
@@ -638,10 +717,18 @@ static void page_system(char *c0, size_t l0, char *c1, size_t l1)
     }
     epd_stats_t e;
     epd_get_stats(&e);
+    uint32_t lf, lp;
+    life_counts(&lf, &lp);
     snprintf(c1 + strlen(c1), l1 - strlen(c1),
-             "E-paper\t%" PRIu32 " full, %" PRIu32 " partial\nLast SPI\t%" PRIu32 "\tms\nLast panel\t%" PRIu32
-             "\tms\nTimeouts\t%" PRIu32,
-             e.full_count, e.partial_count, e.last_spi_ms, e.last_refresh_ms, e.busy_timeouts);
+             "E-paper\t%" PRIu32 " full, %" PRIu32 " partial\nE-paper life\t%" PRIu32 " full, %" PRIu32
+             " partial\nLast SPI\t%" PRIu32 "\tms\nLast panel\t%" PRIu32 "\tms\nTimeouts\t%" PRIu32,
+             e.full_count, e.partial_count, lf, lp, e.last_spi_ms, e.last_refresh_ms, e.busy_timeouts);
+    uint32_t er;
+    int pg;
+    if (appcfg_nvs_erases(&er, &pg)) {
+        snprintf(c1 + strlen(c1), l1 - strlen(c1), "\nNVS erases\t%" PRIu32 " (%" PRIu32 " per sector)", er,
+                 pg > 0 ? er / (uint32_t)pg : 0);
+    }
     char token[HEALTH_TOKEN_LEN + 1];
     if (health_coredump_token(token, sizeof(token))) {
         snprintf(c1 + strlen(c1), l1 - strlen(c1), "\nCore dump\tHTTP port 80\nToken\t%s", token);
@@ -743,10 +830,17 @@ static void set_cell(lv_obj_t *l, int x, int y, const char *p, size_t n, int w)
     }
 }
 
-static void show_table(int c, const char *text)
+static void show_table(int c, const ui_col_t *col)
 {
     static ui_row_t rows[UI_TABLE_ROWS];
-    int n = ui_table_layout(text, strlen(text), rows, UI_TABLE_ROWS, text_width, (void *)&font_dejavu_18);
+    int n = col ? ui_table_layout(col->text, col->len, rows, UI_TABLE_ROWS, text_width, (void *)&font_dejavu_18) : 0;
+    if (col && col->more && n == UI_TABLE_ROWS) {
+        // more rows than the sub-pages can show: the last row tells it
+        memset(&rows[n - 1], 0, sizeof(rows[0]));
+        rows[n - 1].kind = UI_ROW_SPAN;
+        rows[n - 1].text = "...";
+        rows[n - 1].text_len = 3;
+    }
     int x0 = k_col_x[c], row_h = lv_font_get_line_height(&font_dejavu_18);
     for (int r = 0; r < UI_TABLE_ROWS; r++) {
         lv_obj_t **cell = s_cell[c][r];
@@ -790,7 +884,8 @@ static void update_page(void)
     lv_obj_set_hidden(s_overview, true);
     lv_obj_set_hidden(s_detail, false);
 
-    static char c0[640], c1[640];
+    // 5 KB: PSRAM, the internal RAM is short (hub/CLAUDE.md "Big buffers")
+    EXT_RAM_BSS_ATTR static char c0[1536], c1[1024], all[2600];
     c0[0] = c1[0] = '\0';
     if (s_page == PAGE_NETWORK) {
         page_network(c0, sizeof(c0), c1, sizeof(c1));
@@ -809,10 +904,22 @@ static void update_page(void)
             page_node(idx - ns, c0, sizeof(c0), c1, sizeof(c1));
         }
     }
-    show_table(0, c0);
-    show_table(1, c1);
-    char b[16];
-    snprintf(b, sizeof(b), "%d/%d", s_page + 1, count);
+    // left text, then the right text: both flow into table columns of 10 rows, two per sub-page
+    snprintf(all, sizeof(all), "%s\f%s", c0, c1);
+    static ui_col_t cols[UI_TABLE_COLS_MAX];
+    int nc = ui_table_columns(all, strlen(all), UI_TABLE_ROWS, cols, UI_TABLE_COLS_MAX);
+    s_sub_count = nc > 2 ? (nc + 1) / 2 : 1;
+    if (s_sub >= s_sub_count) {
+        s_sub = 0;
+    }
+    show_table(0, 2 * s_sub < nc ? &cols[2 * s_sub] : NULL);
+    show_table(1, 2 * s_sub + 1 < nc ? &cols[2 * s_sub + 1] : NULL);
+    char b[64];
+    if (s_sub_count > 1) {
+        snprintf(b, sizeof(b), "%d/%d (%d/%d)", s_page + 1, count, s_sub + 1, s_sub_count);
+    } else {
+        snprintf(b, sizeof(b), "%d/%d", s_page + 1, count);
+    }
     set_text(s_pageno2, b);
 }
 
@@ -867,13 +974,21 @@ static void handle_key(const app_key_event_t *k)
     switch (k->key) {
     case APP_KEY_DOWN:
         s_page = (s_page + 1) % count;
+        s_sub = 0;
         break;
     case APP_KEY_UP:
         s_page = (s_page + count - 1) % count;
+        s_sub = 0;
         break;
     case APP_KEY_MENU:
-    case APP_KEY_EXIT:
         s_page = PAGE_OVERVIEW;
+        s_sub = 0;
+        break;
+    case APP_KEY_EXIT:
+        // the lower key: next sub-page of a detail page (docs/plan.md "Sub-pages")
+        if (s_page != PAGE_OVERVIEW && s_sub_count > 1) {
+            s_sub = (s_sub + 1) % s_sub_count;
+        }
         break;
     case APP_KEY_OK:
         s_force_full = true;   // manual "clean the screen"
@@ -884,7 +999,8 @@ static void handle_key(const app_key_event_t *k)
         }
         break;
     }
-    ESP_LOGI(TAG, "event=key key=%d long=%d page=%d pages=%d", k->key, k->long_press, s_page + 1, count);
+    ESP_LOGI(TAG, "event=key key=%d long=%d page=%d pages=%d sub=%d", k->key, k->long_press, s_page + 1, count,
+             s_sub + 1);
 }
 
 // Display refresh: at every boundary of the display interval (60 s = start of each minute,
@@ -917,8 +1033,10 @@ static TickType_t ticks_until(int64_t t_us)
 static void ui_task(void *arg)
 {
     health_id_t hid = health_register("ui");
+    life_load();
     update_page();
     render_and_show();
+    life_publish_and_save();
     for (;;) {
         ui_msg_t m;
         int64_t boundary = next_boundary_us();
@@ -946,6 +1064,7 @@ static void ui_task(void *arg)
         }
         update_page();
         render_and_show();
+        life_publish_and_save();
     }
 }
 
@@ -953,7 +1072,7 @@ static void ui_task(void *arg)
 // pixels ('#' = any black pixel). Lets you check the layout without looking at the panel.
 static int cmd_screen(int argc, char **argv)
 {
-    // "screen key up|down|exit": the same as the key on the board (page test without the board)
+    // "screen key up|down|exit|menu": the same as the key on the board (page test without the board)
     if (argc == 3 && strcmp(argv[1], "key") == 0) {
         ui_msg_t m = {.type = MSG_KEY};
         if (strcmp(argv[2], "up") == 0) {
@@ -962,8 +1081,10 @@ static int cmd_screen(int argc, char **argv)
             m.key.key = APP_KEY_DOWN;
         } else if (strcmp(argv[2], "exit") == 0) {
             m.key.key = APP_KEY_EXIT;
+        } else if (strcmp(argv[2], "menu") == 0) {
+            m.key.key = APP_KEY_MENU;
         } else {
-            printf("usage: screen key up|down|exit\n");
+            printf("usage: screen key up|down|exit|menu\n");
             return 1;
         }
         xQueueSend(s_q, &m, 0);
@@ -1014,7 +1135,7 @@ static esp_err_t display_init(void)
     lv_display_set_flush_cb(s_disp, flush_cb);
     ESP_LOGI(TAG, "event=ready lvgl=%d.%d.%d width=%d height=%d format=I1 stride=%d", LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH,
              EPD_WIDTH, EPD_HEIGHT, s_stride);
-    const esp_console_cmd_t c = {.command = "screen", .help = "screen [scale]: print the panel content; screen key up|down|exit: as the key", .func = cmd_screen};
+    const esp_console_cmd_t c = {.command = "screen", .help = "screen [scale]: print the panel content; screen key up|down|exit|menu: as the key", .func = cmd_screen};
     esp_console_cmd_register(&c);
     return ESP_OK;
 }

@@ -60,3 +60,12 @@ bool nl_bsec_fresh(int64_t at_ms, int64_t now_ms, int period_s);
 // plausible values of an air sensor (limits of the BME280/BME680/SHT4x operating range, and
 // 300..1100 hPa): a wrong chip at the address of a driver gives values outside them
 bool nl_air_plausible(float t, float rh, bool has_press, float p_hpa);
+// code of the reset cause (../protocol/README.md "Node status", RK_RESET_*) from the Zephyr
+// hwinfo RESET_* bits; more than one bit: the first of watchdog, lockup, software, debugger,
+// pin, wake-up, other
+int nl_reset_code(uint32_t cause);
+// save the BSEC state: the accuracy went up (255 = no accuracy), or more than period_ms since
+// the last save
+bool nl_bsec_save_due(int accuracy, int saved_accuracy, int64_t since_save_ms, int64_t period_ms);
+// one hour or more since last_ms (wear counters, README "Node status and wear counters")
+bool nl_hour_due(int64_t last_ms, int64_t now_ms);

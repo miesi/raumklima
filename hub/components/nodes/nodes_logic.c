@@ -100,6 +100,19 @@ static int positions(uint16_t layout, uint8_t id, pos_t *p, int max)
             add(p, &k, max, bs, "gas_ohm", false, 1.0);
         }
     }
+    // node status (bit 11), then wear (bit 12): states of the node itself
+    if (layout & RK_LAYOUT_NODE_STATUS) {
+        if (id == RK_OBJ_COUNT8) {
+            add(p, &k, max, "", "reset_reason", true, 1.0);
+        } else if (id == RK_OBJ_COUNT32) {
+            add(p, &k, max, "", "uptime_s", true, 1.0);
+        }
+    }
+    if ((layout & RK_LAYOUT_WEAR) && id == RK_OBJ_COUNT32) {
+        add(p, &k, max, "", "display_full", true, 1.0);
+        add(p, &k, max, "", "display_partial", true, 1.0);
+        add(p, &k, max, "", "nvm_writes", true, 1.0);
+    }
     return k;
 }
 

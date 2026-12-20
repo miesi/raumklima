@@ -2,7 +2,7 @@ idf_component_register(SRCS "appcfg.c"
                        INCLUDE_DIRS "include"
                        PRIV_INCLUDE_DIRS "${CMAKE_CURRENT_BINARY_DIR}"
                        REQUIRES nvs_flash
-                       PRIV_REQUIRES esp_hw_support esp_wifi)
+                       PRIV_REQUIRES esp_hw_support esp_wifi esp_partition)
 
 # Build-time WLAN defaults from <project>/wlan.config (git-ignored):
 #   ssid=<ssid>

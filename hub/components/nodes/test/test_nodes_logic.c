@@ -124,6 +124,43 @@ int main(void)
     CHECK(n == 11 && strcmp(m[0].key, "x_bme680.temperature_c") == 0 && strcmp(m[1].key, "x_bme690.temperature_c") == 0 &&
               strcmp(m[6].key, "x_bme690.iaq_accuracy") == 0,
           "bme680 + bme690: %d %s", n, n > 6 ? m[6].key : "");
+    // node status (bit 11) and wear (bit 12) after BSEC: count8 accuracy, reset cause;
+    // count32 gas, uptime, display full, display partial, NVM writes - all states
+    rk_obj_t w[] = {{RK_OBJ_TEMPERATURE, 0, true, 22.0}, {RK_OBJ_HUMIDITY, 0, true, 47},
+                    {RK_OBJ_PRESSURE, 0, true, 981.5},   {RK_OBJ_COUNT8, 0, true, 1},
+                    {RK_OBJ_COUNT8, 1, true, 2},         {RK_OBJ_COUNT16, 0, true, 57},
+                    {RK_OBJ_COUNT16, 1, true, 61},       {RK_OBJ_COUNT16, 2, true, 612},
+                    {RK_OBJ_COUNT16, 3, false, 0},       {RK_OBJ_COUNT32, 0, true, 55300},
+                    {RK_OBJ_COUNT32, 1, true, 7731},     {RK_OBJ_COUNT32, 2, true, 11},
+                    {RK_OBJ_COUNT32, 3, true, 321},      {RK_OBJ_COUNT32, 4, true, 3000000000.0},
+                    {RK_OBJ_LAYOUT, 0, true, 0x1E00}};
+    nodes_metric_t mw[16];
+    n = nodes_metrics("bad", w, 15, mw, 16);
+    const char *want_w[] = {"bad_bme690.temperature_c", "bad_bme690.humidity_pct", "bad_bme690.pressure_hpa",
+                            "bad_bme690.iaq_accuracy",  "bad.reset_reason",        "bad_bme690.iaq",
+                            "bad_bme690.static_iaq",    "bad_bme690.co2eq_ppm",    "bad_bme690.gas_ohm",
+                            "bad.uptime_s",             "bad.display_full",        "bad.display_partial",
+                            "bad.nvm_writes"};
+    CHECK(n == 13, "status + wear count %d", n);
+    for (int i = 0; i < 13 && i < n; i++) {
+        CHECK(strcmp(mw[i].key, want_w[i]) == 0, "status + wear %d: %s", i, mw[i].key);
+    }
+    CHECK(n == 13 && mw[4].state && mw[4].value == 2.0f && mw[9].state && mw[9].value == 7731.0f &&
+              mw[12].state && mw[12].value == 3000000000.0f,
+          "status + wear values");
+    // node status and wear without BSEC: the first count8 and count32 are theirs
+    rk_obj_t w2[] = {{RK_OBJ_TEMPERATURE, 0, true, 22.0}, {RK_OBJ_HUMIDITY, 0, true, 47},
+                     {RK_OBJ_COUNT8, 0, true, 0},         {RK_OBJ_COUNT32, 0, true, 60},
+                     {RK_OBJ_COUNT32, 1, true, 1},        {RK_OBJ_COUNT32, 2, true, 2},
+                     {RK_OBJ_COUNT32, 3, true, 3},        {RK_OBJ_LAYOUT, 0, true, 0x1801}};
+    n = nodes_metrics("k", w2, 8, mw, 16);
+    CHECK(n == 7 && strcmp(mw[2].key, "k.reset_reason") == 0 && strcmp(mw[3].key, "k.uptime_s") == 0 &&
+              strcmp(mw[5].key, "k.display_partial") == 0,
+          "status + wear without bsec: %d", n);
+    // bit 12 without its 3 count32: refused
+    rk_obj_t w3[] = {{RK_OBJ_TEMPERATURE, 0, true, 22.0}, {RK_OBJ_HUMIDITY, 0, true, 47},
+                     {RK_OBJ_COUNT32, 0, true, 1},        {RK_OBJ_LAYOUT, 0, true, 0x1001}};
+    CHECK(nodes_metrics("k", w3, 4, mw, 16) == -1, "wear with one count32");
     // older metrics: not a state
     n = nodes_metrics("bad", g, 6, m, 16);
     CHECK(n == 5 && !m[0].state, "battery is not a state");

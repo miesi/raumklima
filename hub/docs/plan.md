@@ -554,6 +554,38 @@ Design, facts and test results: `../../docs/plan.md`, section "KNX". In the hub:
 - Test 2026-12-05 (VERIFIED): 3 replies, 0 errors in the first 100 s. Node 2 gets the time
   (next change 1806195600 = 2027-03-28 01:00 UTC, correct for CET).
 
+### Wear counters of the hub (Thomas, 2026-12-20)
+
+Why: Thomas: "e-paper full refresh zyklen ... um zu sehen wie schnell sich die komponenten
+ihrem lebensende naehern". The values go to the metrics, thus Grafana shows the rate.
+
+Spec:
+
+- E-paper: the full and the partial refreshes for the life of the hub. The UI adds the
+  counts since the start (`epd_get_stats()`) to the counts in NVS (namespace `ui`, key
+  `epd_life`). It saves once per hour. After a reset, up to one hour of counts is lost. The
+  count starts at 0 with this firmware: the refreshes before it are not known.
+- Metrics (states): `hub.display_full`, `hub.display_partial`.
+- Flash: the erases of the NVS pages, from the NVS page headers (read only, no write for the
+  count). NVS gives each page that it starts to use the next sequence number (VERIFIED:
+  ESP-IDF v6.1.1 `components/nvs_flash/src/nvs_pagemanager.cpp`, `activatePage()`; header:
+  state at byte 0, sequence number at byte 4, `nvs_page.hpp`). Erases = highest sequence
+  number + 1 - number of pages (the first use of a page after `erase-flash` needs no erase).
+  NVS uses its pages in turn, thus erases / pages = erases of one sector (ASSUMPTION: no
+  page is used more than the others).
+- Metric (state): `hub.nvs_erases`. System page: `NVS erases` with the value for each sector.
+- Limits: e-paper about 1 million refreshes (ASSUMPTION: forum and press numbers, no
+  datasheet value for the CrowPanel panel found). Flash: 100000 erase cycles for each sector
+  (ASSUMPTION: usual value of NOR flash; the datasheet of the flash chip was not read).
+- Test 2026-12-20: `hub.nvs_erases` 25 (4 for each of the 6 sectors), `hub.display_full`
+  and `hub.display_partial` in `show status`; system page "E-paper life", "NVS erases 25 (4
+  per sector)". Open: the hourly save of `epd_life` is not seen yet (each test opened the
+  serial port and reset the hub before one hour).
+- The UI page buffers (5 KB) are in PSRAM: with them in internal RAM, the system page showed
+  16 kB internal heap free; in PSRAM, `show status` showed 22999 bytes free.
+- Rate (calculation, not measured): the display changes each minute (clock), that is 1440
+  refreshes each day, about 525000 each year; 1 of 30 is a full refresh (`UI_FULL_EVERY`).
+
 ### Detail pages as tables (Thomas, 2026-12-16)
 
 Why: the detail pages used text columns with spaces. The font (DejaVu Sans) is proportional,
@@ -590,14 +622,33 @@ Spec:
 
 - The name of a metric is the key without the instance and without the unit suffix; `_` and
   `.` become spaces (`ow1.temperature_c` = `ow1 temperature`).
-- If a table column has more than 10 rows, row 10 shows `...` and the remaining rows are not
-  shown.
+- Sub-pages (Thomas, 2026-12-20: "blaettern in der node detail seite ... unteren knopf"):
+  - The text of a page flows into table columns of 10 rows: left column, right column, then
+    the left column of the next sub-page, and so on. `\f` starts the next table column. A
+    `\f` at the start of an empty table column does nothing (no empty column).
+  - EXIT (the lower key below the rotary switch, GPIO1; Thomas 2026-12-20: "oben ist menu,
+    unten ist exit") shows the next sub-page. After the last sub-page, it shows the first
+    one. On a page with one sub-page, EXIT does nothing. MENU shows the overview page.
+  - The rotary switch (up, down) goes to the next page and shows its first sub-page. The
+    refresh each minute keeps the sub-page.
+  - The page number shows the sub-page if the page has more than one: `5/9 (2/3)`.
+  - At most 4 sub-pages (8 table columns). If the text has more rows, row 10 of the last
+    table column shows `...`.
+  - Node pages: the metrics first, then `\f` and the state of the radio link. With more than
+    20 metrics, the state goes to the next sub-page.
+  - Node status (protocol/README.md "Node status"): `uptime_s` is shown as a duration,
+    `reset_reason` as text.
+  - Host test: `ui_table_columns()` in `components/ui/test/test_ui_table.c`.
+  - Test 2026-12-20 (VERIFIED, `screen 1` converted to PNG): page 8/9 "Node bad" shows
+    `8/9 (1/2)` with 13 measured values (10 left, 3 right); EXIT gives `8/9 (2/2)` with the
+    radio link, uptime, reset cause ("software") and the wear counters. The BME680 and SCD41
+    pages have one sub-page: EXIT does not change them, the page number has no `(n/m)`.
 - A state metric (counter, accuracy, status, setting) without a unit is a string: no
   decimals, aligned left.
 - A cell does not go into the next table column: the display cuts the text at the column
   border.
 - Host test: `components/ui/test/test_ui_table.c` (row split, positions, units).
-- `screen key up|down|exit` on the console does the same as the key on the board. With
+- `screen key up|down|exit|menu` on the console does the same as the key on the board. With
   `screen 1`, an agent can examine each page without the board.
 - Test 2026-12-16 (VERIFIED, `screen 1` of all 10 pages, converted to PNG): network, time,
   BME690, SHT4x, SCD41, DS2484, node `balkon` (no packet: RSSI "-"), node `bad` (battery

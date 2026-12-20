@@ -28,5 +28,17 @@ int rk_selftest(rk_ccm_fn ccm)
     if (rk_bthome_decrypt(key, addr, svc, sizeof(want), back, &n, &ctr, ccm) != RK_E_MIC) {
         return 3;   // a changed byte was not found
     }
+    // the largest packet (RK_OBJ_BYTES_MAX object bytes) there and back (2026-12-20: the PSA
+    // wrapper refused more than 64 bytes); static: small stack of the hub console task
+    static uint8_t big[RK_OBJ_BYTES_MAX], bsvc[RK_OBJ_BYTES_MAX + 16], bback[RK_OBJ_BYTES_MAX];
+    for (size_t i = 0; i < sizeof(big); i++) {
+        big[i] = (uint8_t)i;
+    }
+    size_t bl = rk_bthome_encrypt(key, addr, 7, big, sizeof(big), bsvc, sizeof(bsvc), ccm);
+    n = sizeof(bback);
+    if (bl == 0 || rk_bthome_decrypt(key, addr, bsvc, bl, bback, &n, &ctr, ccm) != 0 || n != sizeof(big) ||
+        memcmp(bback, big, n) != 0) {
+        return 4;   // the largest packet fails
+    }
     return 0;
 }

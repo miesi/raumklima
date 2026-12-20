@@ -119,3 +119,35 @@ bool nl_air_plausible(float t, float rh, bool has_press, float p_hpa)
     }
     return !has_press || (p_hpa >= 300.0f && p_hpa <= 1100.0f);
 }
+
+int nl_reset_code(uint32_t cause)
+{
+    // Zephyr include/zephyr/drivers/hwinfo.h: RESET_PIN BIT(0), RESET_SOFTWARE BIT(1),
+    // RESET_BROWNOUT BIT(2), RESET_POR BIT(3), RESET_WATCHDOG BIT(4), RESET_DEBUG BIT(5),
+    // RESET_LOW_POWER_WAKE BIT(7), RESET_CPU_LOCKUP BIT(8)
+    static const struct {
+        uint32_t bit;
+        int code;
+    } order[] = {{1u << 4, RK_RESET_WATCHDOG}, {1u << 8, RK_RESET_LOCKUP}, {1u << 1, RK_RESET_SOFTWARE},
+                 {1u << 5, RK_RESET_DEBUG},    {1u << 0, RK_RESET_PIN},    {1u << 7, RK_RESET_WAKEUP}};
+    for (size_t i = 0; i < sizeof(order) / sizeof(order[0]); i++) {
+        if (cause & order[i].bit) {
+            return order[i].code;
+        }
+    }
+    cause &= ~((1u << 2) | (1u << 3));   // brownout, power-on
+    return cause ? RK_RESET_OTHER : RK_RESET_POWER_ON;
+}
+
+bool nl_bsec_save_due(int accuracy, int saved_accuracy, int64_t since_save_ms, int64_t period_ms)
+{
+    if (accuracy >= 0 && accuracy <= 3 && accuracy > saved_accuracy) {
+        return true;
+    }
+    return since_save_ms > period_ms;
+}
+
+bool nl_hour_due(int64_t last_ms, int64_t now_ms)
+{
+    return now_ms - last_ms >= 3600LL * 1000;
+}

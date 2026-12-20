@@ -6,6 +6,7 @@
 
 #include "esp_log.h"
 #include "esp_mac.h"
+#include "esp_partition.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "nvs.h"
@@ -477,4 +478,27 @@ esp_err_t appcfg_factory_reset(void)
 {
     nvs_flash_deinit();
     return nvs_flash_erase();
+}
+
+bool appcfg_nvs_erases(uint32_t *erases, int *pages)
+{
+    const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, "nvs");
+    if (!p) {
+        return false;
+    }
+    const uint32_t page = 4096;   // NVS_CONST_PAGE_SIZE
+    int n = (int)(p->size / page);
+    int64_t max_seq = -1;
+    for (int i = 0; i < n; i++) {
+        uint32_t hdr[2];   // state, sequence number (nvs_page.hpp, Page::Header)
+        if (esp_partition_read(p, (size_t)i * page, hdr, sizeof(hdr)) != ESP_OK) {
+            return false;
+        }
+        if (hdr[0] != 0xFFFFFFFFu && hdr[1] != 0xFFFFFFFFu && (int64_t)hdr[1] > max_seq) {
+            max_seq = hdr[1];   // not UNINITIALIZED and has a sequence number
+        }
+    }
+    *pages = n;
+    *erases = max_seq + 1 > n ? (uint32_t)(max_seq + 1 - n) : 0;
+    return true;
 }

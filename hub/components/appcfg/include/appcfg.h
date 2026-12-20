@@ -94,6 +94,10 @@ void appcfg_set_knx_on(bool on);
 void appcfg_set_knx_ia(uint16_t ia);
 esp_err_t appcfg_set_knx_interval(int s);   // APPCFG_KNX_INTERVAL_MIN..MAX
 
+// Erases of the NVS pages since the last erase-flash, from the page headers (docs/plan.md "Wear
+// counters of the hub"). *pages = pages of the partition. Returns false if it cannot read them.
+bool appcfg_nvs_erases(uint32_t *erases, int *pages);
+
 bool appcfg_dirty(void);
 esp_err_t appcfg_save(void);
 

@@ -107,6 +107,67 @@ static void test_overflow(void)
     CHECK(r[9].kind == UI_ROW_STRING);
 }
 
+// sub-pages (docs/plan.md "Sub-pages"): text flows into table columns of `rows` rows
+static void test_columns(void)
+{
+    ui_col_t c[UI_TABLE_COLS_MAX];
+    const char *t = "a\nb\fc";
+    int n = ui_table_columns(t, strlen(t), UI_TABLE_ROWS, c, UI_TABLE_COLS_MAX);
+    CHECK(n == 2 && eq(c[0].text, c[0].len, "a\nb") && eq(c[1].text, c[1].len, "c") && !c[1].more);
+    // a line ends at \n or \f; a trailing \n gives no row
+    t = "a\fb\n";
+    n = ui_table_columns(t, strlen(t), UI_TABLE_ROWS, c, UI_TABLE_COLS_MAX);
+    CHECK(n == 2 && eq(c[0].text, c[0].len, "a") && eq(c[1].text, c[1].len, "b"));
+    // \f at the start of an empty column does nothing
+    t = "\f\fa";
+    n = ui_table_columns(t, strlen(t), UI_TABLE_ROWS, c, UI_TABLE_COLS_MAX);
+    CHECK(n == 1 && eq(c[0].text, c[0].len, "a"));
+    // empty lines in the text are rows
+    t = "a\n\nb";
+    n = ui_table_columns(t, strlen(t), UI_TABLE_ROWS, c, UI_TABLE_COLS_MAX);
+    CHECK(n == 1 && c[0].len == 4);
+    CHECK(ui_table_columns("", 0, UI_TABLE_ROWS, c, UI_TABLE_COLS_MAX) == 0);
+
+    // 12 lines: 10 + 2
+    char b[2048] = "";
+    for (int i = 0; i < 12; i++) {
+        snprintf(b + strlen(b), sizeof(b) - strlen(b), "R%d\t%d\n", i, i);
+    }
+    n = ui_table_columns(b, strlen(b), UI_TABLE_ROWS, c, UI_TABLE_COLS_MAX);
+    CHECK(n == 2 && eq(c[1].text, c[1].len, "R10\t10\nR11\t11"));
+    ui_row_t r[UI_TABLE_ROWS];
+    CHECK(ui_table_layout(c[0].text, c[0].len, r, UI_TABLE_ROWS, width, NULL) == UI_TABLE_ROWS &&
+          r[9].kind == UI_ROW_STRING);
+    // exactly 10 lines, then \f: the \f does not make an empty column
+    b[0] = '\0';
+    for (int i = 0; i < 10; i++) {
+        snprintf(b + strlen(b), sizeof(b) - strlen(b), "R%d\t%d\n", i, i);
+    }
+    strcat(b, "\fstate\tok");
+    n = ui_table_columns(b, strlen(b), UI_TABLE_ROWS, c, UI_TABLE_COLS_MAX);
+    CHECK(n == 2 && eq(c[1].text, c[1].len, "state\tok"));
+    // 13 metrics, \f, 14 state rows: metrics in columns 0 and 1, state in columns 2 and 3
+    b[0] = '\0';
+    for (int i = 0; i < 13; i++) {
+        snprintf(b + strlen(b), sizeof(b) - strlen(b), "M%d\t%d\n", i, i);
+    }
+    strcat(b, "\f");
+    for (int i = 0; i < 14; i++) {
+        snprintf(b + strlen(b), sizeof(b) - strlen(b), "S%d\tx\n", i);
+    }
+    n = ui_table_columns(b, strlen(b), UI_TABLE_ROWS, c, UI_TABLE_COLS_MAX);
+    CHECK(n == 4 && eq(c[1].text, 3, "M10") && eq(c[2].text, 2, "S0") && eq(c[3].text, 3, "S10"));
+    // more rows than max columns: the last column is full and has "more"
+    b[0] = '\0';
+    for (int i = 0; i < 25; i++) {
+        snprintf(b + strlen(b), sizeof(b) - strlen(b), "R%d\n", i);
+    }
+    n = ui_table_columns(b, strlen(b), UI_TABLE_ROWS, c, 2);
+    CHECK(n == 2 && c[1].more && !c[0].more && eq(c[1].text, 3, "R10"));
+    n = ui_table_columns(b, strlen(b), UI_TABLE_ROWS, c, 3);
+    CHECK(n == 3 && !c[2].more);
+}
+
 static void metric(const char *q, float v, int state, const char *name, const char *num, const char *unit)
 {
     char n[40], d[24];
@@ -146,6 +207,7 @@ int main(void)
     test_no_values();
     test_empty_lines();
     test_overflow();
+    test_columns();
     test_metrics();
     if (s_fail) {
         printf("test_ui_table: %d failure(s)\n", s_fail);

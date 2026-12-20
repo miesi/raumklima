@@ -5,6 +5,7 @@
 #include <string.h>
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/device.h>
+#include <zephyr/drivers/hwinfo.h>
 #include <zephyr/drivers/rtc.h>
 #include <zephyr/drivers/sensor.h>
 #include <zephyr/kernel.h>
@@ -21,6 +22,7 @@
 #include "iaq.h"
 #endif
 #include "nodelogic.h"
+#include "nvm.h"
 #include "ow.h"
 #include "rk_bthome.h"
 
@@ -100,6 +102,13 @@ static struct {
     uint8_t iaq_lp;          // "rk/iaqm": BSEC sample period 0 = ULP 300 s, 1 = LP 3 s
 } cfg = {.interval_s = 60};
 
+// node status and wear counters (README "Node status and wear counters")
+static uint8_t reset_code;             // RK_RESET_*, read once at start
+static struct {
+    uint32_t full, partial, nvm;       // "rk/wear": counts before this start
+} wear;
+static int64_t wear_saved_ms;
+
 static K_SEM_DEFINE(kick, 0, 1);       // measure now (shell "rk send", new interval)
 static K_SEM_DEFINE(adv_sent, 0, 1);
 static struct bt_le_ext_adv *adv;
@@ -158,6 +167,8 @@ static int set_cb(const char *name, size_t len, settings_read_cb read_cb, void *
         read_cb(arg, &cfg.capacity_mah, sizeof(uint16_t));
     } else if (!strcmp(name, "iaqm") && len == 1) {
         read_cb(arg, &cfg.iaq_lp, 1);
+    } else if (!strcmp(name, "wear") && len == sizeof(wear)) {
+        read_cb(arg, &wear, sizeof(wear));
     } else if (!strcmp(name, "tz") && len == sizeof(rk_time_t)) {
         have_tz = read_cb(arg, &saved_tz, sizeof(rk_time_t)) == sizeof(rk_time_t);
     }
@@ -169,10 +180,38 @@ SETTINGS_STATIC_HANDLER_DEFINE(rk, "rk", NULL, set_cb, NULL, NULL);
 static void save_counter(uint32_t v)
 {
     cfg.saved_counter = v;
-    int r = settings_save_one("rk/ctr", &v, sizeof(v));
+    int r = nvm_save("rk/ctr", &v, sizeof(v));
     if (r) {
         LOG_ERR("event=save_failed what=counter result=%d", r);
     }
+}
+
+// ------------------------------------------------------------------ wear counters
+
+// counts for the life of the node: saved counts + counts since the start
+static void wear_now(uint32_t *full, uint32_t *partial, uint32_t *nvm)
+{
+    uint32_t f = 0, p = 0;
+    int64_t fm, pm;
+    if (disp_on) {
+        display_stats(&f, &p, &fm, &pm);
+    }
+    *full = wear.full + f;
+    *partial = wear.partial + p;
+    *nvm = wear.nvm + nvm_writes_since_start();
+}
+
+static void wear_save(void)
+{
+    uint32_t v[3];
+    wear_now(&v[0], &v[1], &v[2]);
+    v[2]++;   // this save is an NVM write too
+    int r = nvm_save("rk/wear", v, sizeof(v));
+    if (r) {
+        LOG_ERR("event=save_failed what=wear result=%d", r);
+    }
+    wear_saved_ms = k_uptime_get();
+    LOG_INF("event=wear_saved display_full=%u display_partial=%u nvm_writes=%u", v[0], v[1], v[2]);
 }
 
 // ------------------------------------------------------------------ measurement
@@ -239,7 +278,7 @@ static void measure(void)
 
 static uint16_t layout(void)
 {
-    uint16_t l = (uint16_t)(ow_used << RK_LAYOUT_OW_SHIFT);
+    uint16_t l = (uint16_t)(ow_used << RK_LAYOUT_OW_SHIFT) | RK_LAYOUT_NODE_STATUS | RK_LAYOUT_WEAR;
     if (cfg.battery) {
         l |= RK_LAYOUT_BATTERY;
     }
@@ -296,6 +335,7 @@ static size_t make_objects(uint8_t *b, size_t len)
         n += rk_bthome_put(b + n, len - n, RK_OBJ_COUNT8, iv.accuracy, iv_ok);
     }
 #endif
+    n += rk_bthome_put(b + n, len - n, RK_OBJ_COUNT8, reset_code, true);   // node status
     if (cfg.battery) {
         n += rk_bthome_put(b + n, len - n, RK_OBJ_VOLTAGE, batt_mv / 1000.0, batt_mv > 0);
     }
@@ -311,6 +351,13 @@ static size_t make_objects(uint8_t *b, size_t len)
         n += rk_bthome_put(b + n, len - n, RK_OBJ_COUNT32, nl_count_clamp(iv.gas_ohm, NL_COUNT32_MAX), iv_ok);
     }
 #endif
+    // node status: uptime; wear: display full, display partial, NVM writes
+    uint32_t wf, wp, wn;
+    wear_now(&wf, &wp, &wn);
+    const double c32[] = {(double)(k_uptime_get() / 1000), wf, wp, wn};
+    for (size_t i = 0; i < ARRAY_SIZE(c32); i++) {
+        n += rk_bthome_put(b + n, len - n, RK_OBJ_COUNT32, nl_count_clamp(c32[i], NL_COUNT32_MAX), true);
+    }
     n += rk_bthome_put(b + n, len - n, RK_OBJ_LAYOUT, layout(), true);
     return n;
 }
@@ -384,7 +431,7 @@ static void save_tz(const rk_time_t *t)
     }
     saved_tz = *t;
     have_tz = true;
-    int r = settings_save_one("rk/tz", &saved_tz, sizeof(saved_tz));
+    int r = nvm_save("rk/tz", &saved_tz, sizeof(saved_tz));
     if (r) {
         LOG_ERR("event=save_failed what=tz result=%d", r);
     }
@@ -601,7 +648,7 @@ static int cmd_key(const struct shell *sh, size_t argc, char **argv)
         }
         k[i] = (uint8_t)(h << 4 | l);
     }
-    int r = settings_save_one("rk/key", k, sizeof(k));
+    int r = nvm_save("rk/key", k, sizeof(k));
     if (r) {
         shell_error(sh, "save failed: %d", r);
         return r;
@@ -621,7 +668,7 @@ static int cmd_interval(const struct shell *sh, size_t argc, char **argv)
         return -EINVAL;
     }
     cfg.interval_s = v;
-    settings_save_one("rk/ivl", &v, sizeof(v));
+    nvm_save("rk/ivl", &v, sizeof(v));
     shell_print(sh, "interval %u s", v);
     k_sem_give(&kick);
     return 0;
@@ -634,7 +681,7 @@ static int set_flag(const struct shell *sh, const char *key, uint8_t *v, const c
         return -EINVAL;
     }
     *v = !strcmp(arg, "on");
-    int r = settings_save_one(key, v, 1);
+    int r = nvm_save(key, v, 1);
     if (r) {
         shell_error(sh, "save failed: %d", r);
     }
@@ -676,7 +723,7 @@ static int cmd_capacity(const struct shell *sh, size_t argc, char **argv)
         return -EINVAL;
     }
     cfg.capacity_mah = (uint16_t)v;
-    int r = settings_save_one("rk/cap", &cfg.capacity_mah, sizeof(cfg.capacity_mah));
+    int r = nvm_save("rk/cap", &cfg.capacity_mah, sizeof(cfg.capacity_mah));
     if (r) {
         shell_error(sh, "save failed: %d", r);
     } else {
@@ -706,7 +753,7 @@ static int cmd_iaq(const struct shell *sh, size_t argc, char **argv)
     iaq_save();
 #endif
     cfg.iaq_lp = !strcmp(argv[1], "lp");
-    int r = settings_save_one("rk/iaqm", &cfg.iaq_lp, 1);
+    int r = nvm_save("rk/iaqm", &cfg.iaq_lp, 1);
     if (r) {
         shell_error(sh, "save failed: %d", r);
     } else {
@@ -729,6 +776,15 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
     shell_print(sh, "counter   %u (saved %u)", cfg.counter, cfg.saved_counter);
     shell_print(sh, "interval  %u s, measurements since start %u", cfg.interval_s, measurements);
     shell_print(sh, "layout    0x%04x", layout());
+    char up[24];
+    int64_t up_s = k_uptime_get() / 1000;
+    snprintf(up, sizeof(up), "%lldd %02lld:%02lld:%02lld", up_s / 86400, up_s / 3600 % 24, up_s / 60 % 60, up_s % 60);
+    uint32_t wf, wp, wn;
+    wear_now(&wf, &wp, &wn);
+    shell_print(sh, "node      uptime %s, reset %s (%u)", up, rk_reset_cause_text(reset_code), reset_code);
+    shell_print(sh, "wear      display %u full, %u partial, NVM writes %u (since start %u), %s %lld s", wf, wp, wn,
+                nvm_writes_since_start(), wear_saved_ms ? "saved" : "next save in",
+                wear_saved_ms ? (k_uptime_get() - wear_saved_ms) / 1000 : 3600 - k_uptime_get() / 1000);
     uint32_t full = 0, partial = 0;
     int64_t full_ms = -1, partial_ms = -1;
     if (disp_on) {
@@ -852,6 +908,11 @@ int main(void)
     if (psa_crypto_init() != PSA_SUCCESS) {
         LOG_ERR("event=psa_init_failed");
     }
+    uint32_t cause = 0;
+    if (hwinfo_get_reset_cause(&cause) == 0) {
+        hwinfo_clear_reset_cause();   // else the register keeps the causes of older resets
+    }
+    reset_code = (uint8_t)nl_reset_code(cause);
     int r = settings_subsys_init();
     if (r == 0) {
         r = settings_load();
@@ -865,8 +926,8 @@ int main(void)
     if (cfg.interval_s < IVL_MIN || cfg.interval_s > IVL_MAX) {
         cfg.interval_s = 60;
     }
-    LOG_INF("event=start selftest=%d key=%s counter=%u interval_s=%u", rk_selftest(rk_ccm_psa),
-            cfg.have_key ? "set" : "missing", cfg.counter, cfg.interval_s);
+    LOG_INF("event=start selftest=%d key=%s counter=%u interval_s=%u reset=%s cause=0x%x", rk_selftest(rk_ccm_psa),
+            cfg.have_key ? "set" : "missing", cfg.counter, cfg.interval_s, rk_reset_cause_text(reset_code), cause);
     bool bsec_chip = false;
 #ifdef RK_BSEC
     // A BME690 or BME680 for BSEC (only chip ID and variant are read here): then the Zephyr
@@ -939,6 +1000,9 @@ int main(void)
         update_display();
         send_measurement();
         update_display();
+        if (nl_hour_due(wear_saved_ms, k_uptime_get())) {
+            wear_save();   // once per hour (Thomas, 2026-12-20)
+        }
         k_sem_take(&kick, K_SECONDS(cfg.interval_s));
     }
     return 0;
