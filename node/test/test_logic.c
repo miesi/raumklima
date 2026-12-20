@@ -135,6 +135,16 @@ int main(void)
           "count16 highest value is encoded");
     CHECK(rk_bthome_put(ob, sizeof(ob), RK_OBJ_COUNT32, nl_count_clamp(1e12, NL_COUNT32_MAX), true) == 5,
           "count32 highest value is encoded");
+    // plausible air values: a BME690 read by the Zephyr BME680 driver gave 3554.54 hPa (2026-12-20)
+    CHECK(nl_air_plausible(22.0f, 50.0f, true, 981.0f), "normal");
+    CHECK(!nl_air_plausible(19.54f, 58.22f, true, 3554.54f), "BME690 with the BME680 driver");
+    CHECK(nl_air_plausible(19.54f, 58.22f, false, 3554.54f), "no pressure sensor: pressure ignored");
+    CHECK(!nl_air_plausible(-41.0f, 50.0f, false, 0), "too cold");
+    CHECK(!nl_air_plausible(86.0f, 50.0f, false, 0), "too hot");
+    CHECK(nl_air_plausible(22.0f, 0.0f, false, 0) && nl_air_plausible(22.0f, 100.0f, false, 0), "humidity limits");
+    CHECK(!nl_air_plausible(22.0f, 100.5f, false, 0) && !nl_air_plausible(22.0f, -0.5f, false, 0), "humidity out");
+    CHECK(!nl_air_plausible(22.0f, 50.0f, true, 299.0f) && !nl_air_plausible(22.0f, 50.0f, true, 1101.0f), "pressure out");
+    CHECK(!nl_air_plausible(0.0f / 0.0f, 50.0f, false, 0), "NaN");
     // a BSEC result is fresh for 2 periods + 10 s
     CHECK(!nl_bsec_fresh(-1, 1000, 300), "no result");
     CHECK(nl_bsec_fresh(1000, 1000 + 610000, 300), "ULP 610 s");

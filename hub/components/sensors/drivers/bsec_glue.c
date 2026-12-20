@@ -139,16 +139,12 @@ bool bme_bsec_init(bme_bsec_t *b, bsec_chip_t chip, bme_measure_fn measure, void
     snprintf(b->nvs_key, sizeof(b->nvs_key), "s%s_v%d", chip == BSEC_CHIP_BME690 ? "690" : "680", HUB_BSEC_VERSION);
     state_load(b);
 
-    static const uint8_t outs[] = {
+    static const uint8_t common[] = {
         BSEC_OUTPUT_IAQ,
         BSEC_OUTPUT_STATIC_IAQ,
         BSEC_OUTPUT_CO2_EQUIVALENT,
 #if HUB_BSEC_VERSION == 3
-        // BSEC3 IAQ: TVOC instead of breath-VOC (Bosch BSEC3 integration example, LP mode)
-        BSEC_OUTPUT_TVOC_EQUIVALENT,
         BSEC_OUTPUT_GAS_PERCENTAGE,
-#else
-        BSEC_OUTPUT_BREATH_VOC_EQUIVALENT,
 #endif
         BSEC_OUTPUT_RAW_TEMPERATURE,
         BSEC_OUTPUT_RAW_PRESSURE,
@@ -159,14 +155,25 @@ bool bme_bsec_init(bme_bsec_t *b, bsec_chip_t chip, bme_measure_fn measure, void
         BSEC_OUTPUT_SENSOR_HEAT_COMPENSATED_TEMPERATURE,
         BSEC_OUTPUT_SENSOR_HEAT_COMPENSATED_HUMIDITY,
     };
+    uint8_t outs[sizeof(common) + 1];
+    memcpy(outs, common, sizeof(common));
+    // VOC: the TVOC equivalent is for the BME690 (LP) only, the breath VOC equivalent for the
+    // BME680/688 only (BSEC Integration Guide AN011-3301-00, p. 9-10). A BME680 with the TVOC
+    // output gave bsec_update_subscription -35 (2026-12-20).
+#if HUB_BSEC_VERSION == 3
+    outs[sizeof(common)] = chip == BSEC_CHIP_BME690 ? BSEC_OUTPUT_TVOC_EQUIVALENT : BSEC_OUTPUT_BREATH_VOC_EQUIVALENT;
+#else
+    outs[sizeof(common)] = BSEC_OUTPUT_BREATH_VOC_EQUIVALENT;   // BSEC2: BME680 only
+#endif
+    const size_t n_outs = sizeof(outs);
     bsec_sensor_configuration_t req[sizeof(outs)];
-    for (size_t i = 0; i < sizeof(outs); i++) {
+    for (size_t i = 0; i < n_outs; i++) {
         req[i].sensor_id = outs[i];
         req[i].sample_rate = BSEC_SAMPLE_RATE_LP;   // must match the 3 s config
     }
     bsec_sensor_configuration_t required[BSEC_MAX_PHYSICAL_SENSOR];
     uint8_t n_required = BSEC_MAX_PHYSICAL_SENSOR;
-    r = CALL(bsec_update_subscription, g, req, sizeof(outs), required, &n_required);
+    r = CALL(bsec_update_subscription, g, req, n_outs, required, &n_required);
     if (r < 0) {
         ESP_LOGE(TAG, "event=init_failed call=bsec_update_subscription result=%d", r);
         *why = "bsec_update_subscription failed";
@@ -241,9 +248,8 @@ int64_t bme_bsec_poll(sensor_inst_t *s, bme_bsec_t *b, int64_t now_us)
 #if HUB_BSEC_VERSION == 3
                 case BSEC_OUTPUT_TVOC_EQUIVALENT: sensor_publish(s, "tvoc_ppb", v); break;
                 case BSEC_OUTPUT_GAS_PERCENTAGE: sensor_publish(s, "gas_pct", v); break;
-#else
-                case BSEC_OUTPUT_BREATH_VOC_EQUIVALENT: sensor_publish(s, "bvoc_ppm", v); break;
 #endif
+                case BSEC_OUTPUT_BREATH_VOC_EQUIVALENT: sensor_publish(s, "bvoc_ppm", v); break;
                 case BSEC_OUTPUT_RAW_TEMPERATURE: sensor_publish(s, "raw_temperature_c", v); break;
                 case BSEC_OUTPUT_RAW_PRESSURE: sensor_publish(s, "pressure_hpa", v / 100.0f); break;
                 case BSEC_OUTPUT_RAW_HUMIDITY: sensor_publish(s, "raw_humidity_pct", v); break;

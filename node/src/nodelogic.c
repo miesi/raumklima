@@ -110,3 +110,12 @@ bool nl_bsec_fresh(int64_t at_ms, int64_t now_ms, int period_s)
 {
     return at_ms >= 0 && now_ms - at_ms <= (2LL * period_s + 10) * 1000;
 }
+
+bool nl_air_plausible(float t, float rh, bool has_press, float p_hpa)
+{
+    // written so that NaN fails each comparison
+    if (!(t >= -40.0f && t <= 85.0f) || !(rh >= 0.0f && rh <= 100.0f)) {
+        return false;
+    }
+    return !has_press || (p_hpa >= 300.0f && p_hpa <= 1100.0f);
+}

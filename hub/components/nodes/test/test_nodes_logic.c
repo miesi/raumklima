@@ -97,6 +97,33 @@ int main(void)
     rk_obj_t h3[] = {{RK_OBJ_TEMPERATURE, 0, true, 22.0}, {RK_OBJ_HUMIDITY, 0, true, 47}, {RK_OBJ_COUNT8, 0, true, 1},
                      {RK_OBJ_LAYOUT, 0, true, 0x201}};
     CHECK(nodes_metrics("x", h3, 4, m, 16) == -1, "bit 9 without bit 2");
+    // BME690 (bit 10) with BSEC: suffix _bme690, the 4th count16 is the TVOC equivalent in ppb
+    rk_obj_t j[] = {{RK_OBJ_TEMPERATURE, 0, true, 22.0}, {RK_OBJ_HUMIDITY, 0, true, 47},
+                    {RK_OBJ_PRESSURE, 0, true, 981.5},   {RK_OBJ_COUNT8, 0, true, 2},
+                    {RK_OBJ_COUNT16, 0, true, 57},       {RK_OBJ_COUNT16, 1, true, 61},
+                    {RK_OBJ_COUNT16, 2, true, 612},      {RK_OBJ_COUNT16, 3, true, 345},
+                    {RK_OBJ_COUNT32, 0, true, 123456},   {RK_OBJ_LAYOUT, 0, true, 0x600}};
+    n = nodes_metrics("bad", j, 10, m, 16);
+    const char *want_j[] = {"bad_bme690.temperature_c", "bad_bme690.humidity_pct", "bad_bme690.pressure_hpa",
+                            "bad_bme690.iaq_accuracy",  "bad_bme690.iaq",          "bad_bme690.static_iaq",
+                            "bad_bme690.co2eq_ppm",     "bad_bme690.tvoc_ppb",     "bad_bme690.gas_ohm"};
+    CHECK(n == 9, "bme690 count %d", n);
+    for (int i = 0; i < 9 && i < n; i++) {
+        CHECK(strcmp(m[i].key, want_j[i]) == 0, "bme690 %d: %s", i, m[i].key);
+    }
+    CHECK(n == 9 && m[7].value == 345.0f, "tvoc value");
+    // BME680 and BME690 on one node: positions BME680, then BME690; BSEC on the BME690
+    rk_obj_t j2[] = {{RK_OBJ_TEMPERATURE, 0, true, 21.0}, {RK_OBJ_TEMPERATURE, 1, true, 22.0},
+                     {RK_OBJ_HUMIDITY, 0, true, 40},      {RK_OBJ_HUMIDITY, 1, true, 47},
+                     {RK_OBJ_PRESSURE, 0, true, 980.0},   {RK_OBJ_PRESSURE, 1, true, 981.5},
+                     {RK_OBJ_COUNT8, 0, true, 2},         {RK_OBJ_COUNT16, 0, true, 57},
+                     {RK_OBJ_COUNT16, 1, true, 61},       {RK_OBJ_COUNT16, 2, true, 612},
+                     {RK_OBJ_COUNT16, 3, false, 0},       {RK_OBJ_COUNT32, 0, true, 1},
+                     {RK_OBJ_LAYOUT, 0, true, 0x604}};
+    n = nodes_metrics("x", j2, 13, m, 16);
+    CHECK(n == 11 && strcmp(m[0].key, "x_bme680.temperature_c") == 0 && strcmp(m[1].key, "x_bme690.temperature_c") == 0 &&
+              strcmp(m[6].key, "x_bme690.iaq_accuracy") == 0,
+          "bme680 + bme690: %d %s", n, n > 6 ? m[6].key : "");
     // older metrics: not a state
     n = nodes_metrics("bad", g, 6, m, 16);
     CHECK(n == 5 && !m[0].state, "battery is not a state");

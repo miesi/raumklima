@@ -49,7 +49,7 @@ uint32_t nl_utc_now(uint32_t utc_at_sync, int64_t uptime_at_sync_ms, int64_t upt
 // local time (offset from the reply, the change at next_utc) as calendar fields
 void nl_local(uint32_t utc, const rk_time_t *t, struct tm *out);
 
-// BSEC values in count objects (../protocol/README.md "BME680 with BSEC"): the highest values
+// BSEC values in count objects (../protocol/README.md "BSEC values"): the highest values
 // below the "no value" marker
 #define NL_COUNT16_MAX 32766.0
 #define NL_COUNT32_MAX 4294967294.0
@@ -57,3 +57,6 @@ void nl_local(uint32_t utc, const rk_time_t *t, struct tm *out);
 double nl_count_clamp(double v, double hi);
 // a BSEC result (uptime at_ms, -1: none) is fresh for 2 sample periods + 10 s
 bool nl_bsec_fresh(int64_t at_ms, int64_t now_ms, int period_s);
+// plausible values of an air sensor (limits of the BME280/BME680/SHT4x operating range, and
+// 300..1100 hPa): a wrong chip at the address of a driver gives values outside them
+bool nl_air_plausible(float t, float rh, bool has_press, float p_hpa);

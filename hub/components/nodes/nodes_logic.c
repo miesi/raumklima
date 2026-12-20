@@ -62,6 +62,9 @@ static int positions(uint16_t layout, uint8_t id, pos_t *p, int max)
         if (layout & RK_LAYOUT_BME680) {
             add(p, &k, max, "_bme680", q, false, 1.0);
         }
+        if (layout & RK_LAYOUT_BME690) {
+            add(p, &k, max, "_bme690", q, false, 1.0);
+        }
     }
     if (id == RK_OBJ_TEMPERATURE) {
         int n_ow = (layout & RK_LAYOUT_OW_MASK) >> RK_LAYOUT_OW_SHIFT;
@@ -78,17 +81,23 @@ static int positions(uint16_t layout, uint8_t id, pos_t *p, int max)
     if (id == RK_OBJ_ILLUMINANCE && (layout & RK_LAYOUT_BH1750)) {
         add(p, &k, max, "", q, false, 1.0);
     }
-    // BSEC values of the BME680: the names of the BSEC metrics of the hub sensors
-    if ((layout & RK_LAYOUT_BSEC) && (layout & RK_LAYOUT_BME680)) {
+    // BSEC values of the BME690, else of the BME680: the names of the BSEC metrics of the hub
+    bool b690 = layout & RK_LAYOUT_BME690;
+    if ((layout & RK_LAYOUT_BSEC) && (layout & (RK_LAYOUT_BME680 | RK_LAYOUT_BME690))) {
+        const char *bs = b690 ? "_bme690" : "_bme680";
         if (id == RK_OBJ_COUNT8) {
-            add(p, &k, max, "_bme680", "iaq_accuracy", true, 1.0);
+            add(p, &k, max, bs, "iaq_accuracy", true, 1.0);
         } else if (id == RK_OBJ_COUNT16) {
-            add(p, &k, max, "_bme680", "iaq", false, 1.0);
-            add(p, &k, max, "_bme680", "static_iaq", false, 1.0);
-            add(p, &k, max, "_bme680", "co2eq_ppm", false, 1.0);
-            add(p, &k, max, "_bme680", "bvoc_ppm", false, 0.01);   // sent in 0.01 ppm
+            add(p, &k, max, bs, "iaq", false, 1.0);
+            add(p, &k, max, bs, "static_iaq", false, 1.0);
+            add(p, &k, max, bs, "co2eq_ppm", false, 1.0);
+            if (b690) {
+                add(p, &k, max, bs, "tvoc_ppb", false, 1.0);
+            } else {
+                add(p, &k, max, bs, "bvoc_ppm", false, 0.01);   // sent in 0.01 ppm
+            }
         } else if (id == RK_OBJ_COUNT32) {
-            add(p, &k, max, "_bme680", "gas_ohm", false, 1.0);
+            add(p, &k, max, bs, "gas_ohm", false, 1.0);
         }
     }
     return k;

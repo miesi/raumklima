@@ -52,7 +52,7 @@ typedef struct {
     bool has_press;
     bool used;              // in the layout (ready at start)
     bool ok;                // last reading valid
-    bool bsec;              // BME680 driven by BSEC (src/iaq.c), not by the Zephyr driver
+    bool bsec;              // driven by BSEC (src/iaq.c), not by a Zephyr driver
     float t, rh, p_hpa;
 } air_t;
 
@@ -64,9 +64,13 @@ static air_t air[] = {
      RK_LAYOUT_BME280, true},
     {"bme680", NULL, {AIR_DEV(bme680_76), AIR_DEV(bme680_77), AIR_DEV(bme680_76b), AIR_DEV(bme680_77b)},
      RK_LAYOUT_BME680, true},
+    // BME690: only with BSEC (src/iaq.c), Zephyr has no driver for it
+    {"bme690", NULL, {NULL}, RK_LAYOUT_BME690, true},
 };
 #define N_AIR ARRAY_SIZE(air)
-#define AIR_BME680 2   // index of the BME680 in air[]
+#define AIR_BME680 2   // indexes in air[]
+#define AIR_BME690 3
+static __maybe_unused int bsec_i = -1;   // index in air[] of the sensor with BSEC
 
 // BH1750 (XIAO Logger HAT): i2c22, then i2c30; the first ready one at start
 static const struct device *const lux_cand[] = {AIR_DEV(bh1750), AIR_DEV(bh1750_b)};
@@ -202,6 +206,9 @@ static void read_air(air_t *a)
         if (a->has_press) {
             a->p_hpa = sensor_value_to_float(&p) * 10.0f;   // Zephyr: kPa
         }
+        // a wrong chip at the address gives wrong values (2026-12-20: a BME690 read by the
+        // Zephyr BME680 driver gave 3554 hPa)
+        a->ok = nl_air_plausible(a->t, a->rh, a->has_press, a->p_hpa);
     }
 }
 
@@ -284,7 +291,7 @@ static size_t make_objects(uint8_t *b, size_t len)
         n += rk_bthome_put(b + n, len - n, RK_OBJ_ILLUMINANCE, lux, lux_ok);
     }
 #ifdef RK_BSEC
-    bool bsec = air[AIR_BME680].bsec;   // protocol/README.md "BME680 with BSEC": counts, factor 1
+    bool bsec = bsec_i >= 0;   // protocol/README.md "BSEC values": count objects
     if (bsec) {
         n += rk_bthome_put(b + n, len - n, RK_OBJ_COUNT8, iv.accuracy, iv_ok);
     }
@@ -294,9 +301,12 @@ static size_t make_objects(uint8_t *b, size_t len)
     }
 #ifdef RK_BSEC
     if (bsec) {
-        const float c16[] = {iv.iaq, iv.static_iaq, iv.co2eq_ppm, iv.bvoc_ppm * 100.0f};   // bVOC: 0.01 ppm
+        // VOC: BME680 breath VOC in 0.01 ppm, BME690 TVOC in ppb (none in ULP)
+        float voc = iaq_chip() == IAQ_BME690 ? iv.voc : iv.voc * 100.0f;
+        const float c16[] = {iv.iaq, iv.static_iaq, iv.co2eq_ppm, voc};
         for (size_t i = 0; i < ARRAY_SIZE(c16); i++) {
-            n += rk_bthome_put(b + n, len - n, RK_OBJ_COUNT16, nl_count_clamp(c16[i], NL_COUNT16_MAX), iv_ok);
+            bool ok = iv_ok && (i < 3 || iv.has_voc);
+            n += rk_bthome_put(b + n, len - n, RK_OBJ_COUNT16, nl_count_clamp(c16[i], NL_COUNT16_MAX), ok);
         }
         n += rk_bthome_put(b + n, len - n, RK_OBJ_COUNT32, nl_count_clamp(iv.gas_ohm, NL_COUNT32_MAX), iv_ok);
     }
@@ -779,13 +789,18 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
         }
     }
 #ifdef RK_BSEC
-    if (air[AIR_BME680].bsec) {
+    if (bsec_i >= 0) {
         shell_print(sh, "iaq       %s", iaq_info());
         if (iv.at_ms >= 0) {
-            shell_print(sh, "          IAQ %.0f (accuracy %u of 3), static IAQ %.0f, CO2 eq. %.0f ppm, bVOC eq. %.2f ppm, "
+            char voc[32] = "no VOC (BME690 in ULP)";
+            if (iv.has_voc) {
+                snprintf(voc, sizeof(voc), iaq_chip() == IAQ_BME690 ? "TVOC eq. %.0f ppb" : "bVOC eq. %.2f ppm",
+                         (double)iv.voc);
+            }
+            shell_print(sh, "          IAQ %.0f (accuracy %u of 3), static IAQ %.0f, CO2 eq. %.0f ppm, %s, "
                             "gas %.1f kOhm, %lld s ago%s%s",
-                        (double)iv.iaq, iv.accuracy, (double)iv.static_iaq, (double)iv.co2eq_ppm,
-                        (double)iv.bvoc_ppm, (double)(iv.gas_ohm / 1000.0f), (k_uptime_get() - iv.at_ms) / 1000,
+                        (double)iv.iaq, iv.accuracy, (double)iv.static_iaq, (double)iv.co2eq_ppm, voc,
+                        (double)(iv.gas_ohm / 1000.0f), (k_uptime_get() - iv.at_ms) / 1000,
                         iv.stabilized ? "" : ", NOT STABILIZED", iv.run_in_done ? "" : ", run-in ongoing");
         } else {
             shell_print(sh, "          no result yet (first after up to %d s)", iaq_period_s());
@@ -852,26 +867,40 @@ int main(void)
     }
     LOG_INF("event=start selftest=%d key=%s counter=%u interval_s=%u", rk_selftest(rk_ccm_psa),
             cfg.have_key ? "set" : "missing", cfg.counter, cfg.interval_s);
+    bool bsec_chip = false;
 #ifdef RK_BSEC
-    // BME680 with BSEC: src/iaq.c drives it; the Zephyr BME680 driver does not touch it again
-    if (iaq_start(cfg.iaq_lp) == 0) {
-        air[AIR_BME680].bsec = true;
-        air[AIR_BME680].used = true;
-    }
+    // A BME690 or BME680 for BSEC (only chip ID and variant are read here): then the Zephyr
+    // BME680 driver must not touch a chip with ID 0x61. It does not know the BME690 (2026-12-20:
+    // 3554 hPa), and it would change the settings of BSEC. Limit: one BME68x/690 per node.
+    bsec_chip = iaq_find() != IAQ_NONE;
 #endif
     for (size_t i = 0; i < N_AIR; i++) {
-        if (air[i].bsec) {
+        if (i == AIR_BME680 && bsec_chip) {
             continue;
         }
         for (size_t c = 0; c < ARRAY_SIZE(air[i].cand) && !air[i].dev; c++) {
-            // ready AND a first measurement: device_is_ready() alone is not enough - the Zephyr
-            // BME680 driver was "ready" at 0x76 with a BME280 there (2026-12-05)
-            if (air[i].cand[c] && device_is_ready(air[i].cand[c]) && sensor_sample_fetch(air[i].cand[c]) == 0) {
+            // ready AND a first plausible measurement: device_is_ready() alone is not enough -
+            // the Zephyr BME680 driver was "ready" at 0x76 with a BME280 there (2026-12-05)
+            if (air[i].cand[c] && device_is_ready(air[i].cand[c])) {
                 air[i].dev = air[i].cand[c];
+                air[i].used = true;
+                read_air(&air[i]);
+                if (!air[i].ok) {
+                    LOG_WRN("event=sensor_refused name=%s dev=%s t=%.2f rh=%.2f p=%.2f", air[i].name,
+                            air[i].cand[c]->name, (double)air[i].t, (double)air[i].rh, (double)air[i].p_hpa);
+                    air[i].dev = NULL;
+                    air[i].used = false;
+                }
             }
         }
-        air[i].used = air[i].dev != NULL;
     }
+#ifdef RK_BSEC
+    if (bsec_chip && iaq_start(cfg.iaq_lp) == 0) {
+        bsec_i = iaq_chip() == IAQ_BME690 ? AIR_BME690 : AIR_BME680;
+        air[bsec_i].bsec = true;
+        air[bsec_i].used = true;
+    }
+#endif
     for (size_t c = 0; c < ARRAY_SIZE(w1_cand) && !w1; c++) {
         if (device_is_ready(w1_cand[c])) {
             w1 = w1_cand[c];
@@ -887,8 +916,8 @@ int main(void)
         }
     }
     rtc_on = rtc_dev && device_is_ready(rtc_dev);
-    LOG_INF("event=devices sht45=%d bme280=%d bme680=%d bh1750=%d rtc=%d w1=%s ds18b20=%d layout=0x%04x",
-            air[0].used, air[1].used, air[2].used, lux_dev != NULL, rtc_on, w1 ? w1->name : "none", ow_used,
+    LOG_INF("event=devices sht45=%d bme280=%d bme680=%d bme690=%d bh1750=%d rtc=%d w1=%s ds18b20=%d layout=0x%04x",
+            air[0].used, air[1].used, air[AIR_BME680].used, air[AIR_BME690].used, lux_dev != NULL, rtc_on, w1 ? w1->name : "none", ow_used,
             layout());
     if (cfg.battery && battery_init() != 0) {
         cfg.battery = 0;   // no reading: not in the layout

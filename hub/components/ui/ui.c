@@ -563,7 +563,8 @@ static void add_node_metric(const metric_t *m, void *arg)
     }
     const char *q = m->key + pl + 1;
     // "_" only with the sensor suffixes of protocol/README.md: not a node "balkon_2" on "balkon"
-    if (m->key[pl] == '_' && strncmp(q, "bme280.", 7) && strncmp(q, "bme680.", 7) && strncmp(q, "ow", 2)) {
+    if (m->key[pl] == '_' && strncmp(q, "bme280.", 7) && strncmp(q, "bme680.", 7) && strncmp(q, "bme690.", 7) &&
+        strncmp(q, "ow", 2)) {
         return;
     }
     if (strstr(q, "counter") || strstr(q, "rssi")) {

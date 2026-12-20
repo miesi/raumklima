@@ -47,7 +47,8 @@ extern "C" {
 #define RK_LAYOUT_BATTERY 0x0040
 #define RK_LAYOUT_CHIRP 0x0080
 #define RK_LAYOUT_BH1750 0x0100
-#define RK_LAYOUT_BSEC 0x0200     // BSEC values of the BME680 (with RK_LAYOUT_BME680)
+#define RK_LAYOUT_BSEC 0x0200     // BSEC values: of the BME690 if RK_LAYOUT_BME690, else of the BME680
+#define RK_LAYOUT_BME690 0x0400
 #define RK_LAYOUT_WANT_TIME 0x8000   // flag: the node wants a time reply (version 1)
 
 #define RK_E_SHORT -1    // data too short or object cut

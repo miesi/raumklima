@@ -167,44 +167,58 @@ VERIFIED: D-pin to port mapping in `boards/seeed/xiao_nrf54l15/seeed_xiao_connec
 - Battery symbol: frame with a contact, 4 bars (one bar for each 25 %, rounded up). Battery
   off: no symbol.
 
-## BME680 with BSEC (IAQ, 2026-12-20)
+## BSEC (IAQ): BME680 or BME690 (2026-12-20)
 
 Thomas, 2026-12-20: "der bme680 kann doch mehr (CO2 aequivalent und tvoc mindestens). bau das
-ein."
+ein." Then: BME690 on node 2, BSEC each 300 s on the node (hub: 3 s).
 
 - Build: `CMakeLists.txt` uses Bosch BSEC3 if the unpacked download is in
   `node/third_party/bsec3/` or `../hub/third_party/bsec3/` (git-ignored, Bosch license, see
   `../hub/README.md`). Library `release_bin/IAQ/bin/gcc/Cortex_M33F` (hard float ABI:
   `bsec.conf` sets `CONFIG_FPU`, `CONFIG_FP_HARDABI`, `CONFIG_FPU_SHARING`), configs
-  `bme680_iaq_33v_300s_4d` and `bme680_iaq_33v_3s_4d`. The Bosch BME68x SensorAPI (BSD-3) is
-  downloaded at build time (same commit and SHA256 as the hub). Without BSEC3 the build uses
-  the Zephyr BME680 driver as before, without IAQ.
-- Start (`src/iaq.c`): BSEC first, then the chip: chip ID 0x61 and variant 0 on `i2c22`, then
-  `i2c30`, at 0x76, then 0x77. From then on, `src/iaq.c` drives the BME680; the Zephyr driver
-  does not measure it. Reason for the order: the probe resets the chip, and after the reset the
-  Zephyr driver gave 100 % humidity (VERIFIED 2026-12-20, first attempt with a BSEC error).
+  `bme680_iaq_33v_{300s,3s}_4d` and `bme690_iaq_33v_{300s,3s}_4d`. The Bosch BME68x and BME690
+  SensorAPIs (BSD-3) are downloaded at build time (same commits and SHA256 as the hub).
+  Without BSEC3, the build uses the Zephyr BME680 driver as before, without IAQ, and a BME690
+  is not used (Zephyr has no driver for it).
+- One sensor gets BSEC: a BME690 (chip ID 0x61, variant 2), else a BME680 (variant 0); bus
+  `i2c22`, then `i2c30`; 0x76, then 0x77 (`iaq_find()`, reads only chip ID and variant).
+  Then the Zephyr BME680 driver does not touch any chip with ID 0x61. Limit: one BME68x/690
+  for each node in a BSEC build.
+- Start order: `iaq_find()`, the other air sensors, then BSEC, then the chip init (soft
+  reset). Reason: after the reset the Zephyr driver gave 100 % humidity (VERIFIED 2026-12-20,
+  first attempt with a BSEC error).
 - A BSEC thread measures at the times that BSEC gives (`bsec_sensor_control()`). The main loop
-  sends the last result each interval. The BME680 position then has the heat compensated
+  sends the last result each interval. The position of the sensor has the heat compensated
   temperature and humidity and the pressure of BSEC.
-- Radio: layout bit 9 and the count objects of `../protocol/README.md` ("BME680 with BSEC"):
-  IAQ accuracy, IAQ, static IAQ, CO2 equivalent, breath VOC equivalent, gas resistance. "No
-  value" if the last result is older than 2 sample periods + 10 s.
-- No TVOC: BSEC3 has the TVOC equivalent only for the BME690 in LP mode (VERIFIED: Integration
-  Guide AN011-3301-00, p. 10; the subscription with it gave -35 on node 2). The BME680 gives the
-  breath VOC equivalent in ppm.
+- Radio: layout bit 9 (and bit 10 for the BME690) and the count objects of
+  `../protocol/README.md` ("BSEC values"). "No value" if the last result is older than 2
+  sample periods + 10 s.
+- VOC (VERIFIED: Integration Guide AN011-3301-00, p. 9-10): BME680 = breath VOC equivalent
+  (ppm). BME690 = TVOC equivalent (ppb), but only in LP mode. Node 2 has the BME690 in ULP:
+  thus no VOC value ("no VOC (BME690 in ULP)" in `rk status`). The TVOC output with a BME680
+  gave -35 (2026-12-20).
 - Mode: `rk iaq ulp` (default, one measurement each 300 s) or `rk iaq lp` (each 3 s), saved,
   then a restart. Bosch: do not change the mode during the life of a sensor (VERIFIED:
-  Integration Guide p. 10). ULP because node 2 has a battery. Bosch current values: not read.
-  ASSUMPTION: LP takes approximately 10 times the current of ULP.
-- State: the BSEC state (calibration) goes into the settings (`bsec/state`) each 4 h, at
-  `rk iaq save` and before `rk iaq ulp|lp`. At start the node loads it. A restart without a
-  save loses up to 4 h of learning.
+  Integration Guide p. 10). Node 2: ULP (Thomas, 2026-12-20). ASSUMPTION: LP takes
+  approximately 10 times the current of ULP (Bosch current values: not read).
+- State: the BSEC state (calibration) goes into the settings each 4 h, at `rk iaq save` and
+  before `rk iaq ulp|lp`; one key for each chip type (`bsec/s680`, `bsec/s690`), because a
+  state is not for the other chip. At start the node loads it. A restart without a save loses
+  up to 4 h of learning.
 - Meaning of the values: IAQ 0 to 500, lower is better; it is relative to the history of the
   sensor (4 days). Accuracy 0 = run-in, 3 = calibrated. The CO2 equivalent is an estimate from
   the gas resistance, not a CO2 measurement (`../hub/CLAUDE.md`: never instead of the SCD41).
-- Test 2026-12-20, node 2, ULP: first result after the start: IAQ 50, accuracy 0, CO2 eq. 500
-  ppm, bVOC eq. 0.50 ppm, gas 260.3 kOhm, run-in ongoing; layout 0x8345. Hub: `bad_bme680.iaq`,
-  `.static_iaq`, `.co2eq_ppm`, `.bvoc_ppm`, `.gas_ohm`, `.iaq_accuracy` (state).
+- Plausibility: each Zephyr air sensor value must be -40 to 85 degrees C, 0 to 100 % and 300 to
+  1100 hPa (`nl_air_plausible()`, host test). Else "no value"; at start the sensor is not used.
+  Reason: on 2026-12-20 the Zephyr BME680 driver read the BME690 at 0x76 and sent 19.54 degrees
+  C, 58.22 % and 3554.54 hPa.
+- Test 2026-12-20, node 2:
+  - BME680, ULP: first result IAQ 50, accuracy 0, CO2 eq. 500 ppm, bVOC eq. 0.50 ppm, gas
+    260.3 kOhm, run-in ongoing; layout 0x8345; on the hub as `bad_bme680.*`.
+  - BME690, ULP: first result IAQ 50, accuracy 0, CO2 eq. 500 ppm, no VOC, gas 161.4 kOhm,
+    22.95 degrees C, 48.25 %, 980.29 hPa; layout 0x8741; on the hub as `bad_bme690.iaq`,
+    `.static_iaq`, `.co2eq_ppm`, `.gas_ohm`, `.iaq_accuracy`, `.temperature_c`, `.humidity_pct`,
+    `.pressure_hpa`.
 - Open: the values after the run-in (hours) and after the calibration (days).
 
 ## Found on the hardware (2026-12-04)
