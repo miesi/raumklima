@@ -40,9 +40,10 @@
 };
 
 /* Node 2 "bad" (README "Hardware of node 2", 2026-12-16): Waveshare 1.54 inch e-paper V2
- * (SSD1681, 200 x 200) on spi00, and the Seeed XIAO Logger HAT. The display cannot be detected
+ * (SSD1681, 200 x 200) on spi00. The display cannot be detected
  * (no data line to the node); the setting "rk display on" uses it.
- * DIN D10 (P2.02) and CLK D8 (P2.01): spi00 pins of the board. CS D2, DC D3, RST D6, BUSY D7.
+ * DIN D10 (P2.02) and CLK D8 (P2.01): spi00 pins of the board. CS D3, DC D2, RST D6, BUSY D7
+ * (VERIFIED 2026-12-22 with rk epdtest: with CS and DC the other way, no data byte arrives).
  */
 #include <zephyr/dt-bindings/mipi_dbi/mipi_dbi.h>
 
@@ -59,14 +60,14 @@
 	mipi_dbi_epd {
 		compatible = "zephyr,mipi-dbi-spi";
 		spi-dev = <&spi00>;
-		dc-gpios = <&gpio1 7 GPIO_ACTIVE_HIGH>;    /* D3 */
+		dc-gpios = <&gpio1 6 GPIO_ACTIVE_HIGH>;    /* D2 */
 		reset-gpios = <&gpio2 8 GPIO_ACTIVE_LOW>;  /* D6 */
-		write-only;                                /* no MISO: D9 is the HAT supply */
+		write-only;                                /* no MISO */
 		#address-cells = <1>;
 		#size-cells = <0>;
 
 		/* as zephyr/boards/shields/waveshare_epaper/waveshare_epaper_gdeh0154a07.overlay
-		 * (SSD1681, 200 x 200): tssv, border waveforms, empty "partial" profile = OTP values
+		 * (SSD1681, 200 x 200): tssv, border waveforms, full refresh = OTP values
 		 */
 		epd: ssd16xxfb@0 {
 			compatible = "solomon,ssd1681";
@@ -85,8 +86,37 @@
 				border-waveform = <0x05>;
 			};
 
+			/* The partial waveform in the OTP of this panel makes black pixels that do not
+			 * change paler with each refresh (VERIFIED 2026-12-22). This waveform drives
+			 * them for one more frame. Values: Waveshare epd1in54_V2.cpp,
+			 * WF_PARTIAL_1IN54_0 (MIT license, see LICENSE.waveshare).
+			 */
 			partial {
 				border-waveform = <0x3c>;
+				lut = [
+					00 40 00 00 00 00 00 00 00 00 00 00   /* LUT0: old black, new black */
+					80 80 00 00 00 00 00 00 00 00 00 00   /* LUT1: old black, new white */
+					40 40 00 00 00 00 00 00 00 00 00 00   /* LUT2: old white, new black */
+					00 80 00 00 00 00 00 00 00 00 00 00   /* LUT3: old white, new white */
+					00 00 00 00 00 00 00 00 00 00 00 00   /* LUT4: VCOM */
+					0f 00 00 00 00 00 00   /* group 0: time A, B, repeat, C, D, repeat, repeat */
+					01 01 00 00 00 00 00   /* group 1: time A, B, repeat, C, D, repeat, repeat */
+					00 00 00 00 00 00 00   /* group 2: time A, B, repeat, C, D, repeat, repeat */
+					00 00 00 00 00 00 00   /* group 3: time A, B, repeat, C, D, repeat, repeat */
+					00 00 00 00 00 00 00   /* group 4: time A, B, repeat, C, D, repeat, repeat */
+					00 00 00 00 00 00 00   /* group 5: time A, B, repeat, C, D, repeat, repeat */
+					00 00 00 00 00 00 00   /* group 6: time A, B, repeat, C, D, repeat, repeat */
+					00 00 00 00 00 00 00   /* group 7: time A, B, repeat, C, D, repeat, repeat */
+					00 00 00 00 00 00 00   /* group 8: time A, B, repeat, C, D, repeat, repeat */
+					00 00 00 00 00 00 00   /* group 9: time A, B, repeat, C, D, repeat, repeat */
+					00 00 00 00 00 00 00   /* group 10: time A, B, repeat, C, D, repeat, repeat */
+					00 00 00 00 00 00 00   /* group 11: time A, B, repeat, C, D, repeat, repeat */
+					22 22 22 22 22 22   /* frame rate */
+					00 00 00   /* gate on */
+				];
+				gdv = [17];         /* gate voltage */
+				sdv = [41 b0 32];   /* source voltages VSH1, VSH2, VSL */
+				vcom = <0x28>;
 			};
 		};
 	};
@@ -100,7 +130,7 @@
 	status = "disabled";
 };
 
-/* spi00 without MISO: D9 (P2.04) is the supply of the HAT sensors */
+/* spi00 without MISO: the display has no data output. D9 (P2.04) is free */
 &pinctrl {
 	spi00_rk_default: spi00_rk_default {
 		group1 {
@@ -123,32 +153,7 @@
 	pinctrl-0 = <&spi00_rk_default>;
 	pinctrl-1 = <&spi00_rk_sleep>;
 	pinctrl-names = "default", "sleep";
-	cs-gpios = <&gpio1 6 GPIO_ACTIVE_LOW>;   /* D2 */
-};
-
-/* XIAO Logger HAT: D9 supplies the SHT40 and the BH1750 (Thomas changed it from D10). The
- * GPIO hog sets it at the start of the GPIO driver, before the sensor drivers start.
- * ASSUMPTION: high = on (README "Hardware of node 2").
- */
-&gpio2 {
-	hat_pwr {
-		gpio-hog;
-		gpios = <4 GPIO_ACTIVE_HIGH>;
-		output-high;
-	};
-};
-
-&i2c22 {
-	/* XIAO Logger HAT: BH1750 with ADDR low (0x23), PCF8563 (0x51). VERIFIED: i2c scan 2026-12-16 */
-	bh1750: bh1750@23 {
-		compatible = "rohm,bh1750";
-		reg = <0x23>;
-	};
-
-	pcf8563: pcf8563@51 {
-		compatible = "nxp,pcf8563";
-		reg = <0x51>;
-	};
+	cs-gpios = <&gpio1 7 GPIO_ACTIVE_LOW>;   /* D3 */
 };
 
 /* Second sensor bus: i2c30 on D12 (SDA, P0.04) and D11 (SCL, P0.03), pads on the back of the

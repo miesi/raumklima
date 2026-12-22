@@ -44,21 +44,14 @@ plan is in `../docs/plan.md`.
 ## Hardware of node 2 "bad" (2026-12-16)
 
 Changed on 2026-12-16 (Thomas): the Sharp memory display is removed. Node 2 now has a Waveshare
-1.54 inch e-paper display and a Seeed XIAO Logger HAT. Node 1 "balkon" is defective and deleted
-on the hub.
+1.54 inch e-paper display. Node 1 "balkon" is defective and deleted on the hub.
 
-- Seeed XIAO nRF54L15 with a LiPo cell on the battery pads of the XIAO (not on the HAT).
-- Seeed XIAO Logger HAT (SKU 114993446) on D4/D5 (`i2c22`): SHT40 (0x44), BH1750 (0x23),
-  PCF8563 real-time clock (0x51). VERIFIED: Seeed datasheet of the HAT (PCF8563, SHT40, BH1750)
-  and `i2c scan` 2026-12-16 (0x23, 0x44, 0x51, 0x76).
-  - In the Seeed design, D10 supplies the SHT40, the BH1750 and the battery divider of the HAT
-    (VERIFIED: github.com/potblitd/XIAO-log, README). On node 2, Thomas changed this to D9,
-    thus D10 is free for MOSI of the display. The node sets D9 high at start (GPIO hog).
-    ASSUMPTION: high = on (the GPIO supplies the sensors).
-  - The PCF8563 is always on (3V3). Its interrupt output goes to D0 (not used).
-  - The battery divider of the HAT goes to D1 (A1). Not used: the cell is on the XIAO, and the
-    node measures it with the divider of the XIAO.
-- BME680 on D4/D5 (0x76). DS2482-100 with 2 DS18B20 on `i2c30` (D12/D11, see below).
+Changed on 2026-12-22 (Thomas): the Seeed XIAO Logger HAT (SHT40, BH1750, PCF8563) is removed.
+The hub gives the time some seconds after a start, thus the clock of the HAT is not necessary.
+
+- Seeed XIAO nRF54L15 with a LiPo cell on the battery pads of the XIAO.
+- BME690 (0x76) and DS2482-100 with 2 DS18B20 on `i2c30` (D12/D11, see below). VERIFIED:
+  `rk status` 2026-12-22.
 - Waveshare 1.54 inch e-paper V2 (rev 2.1), 200 x 200 pixels, 4-wire SPI. ASSUMPTION: the
   controller is the SSD1681 (Zephyr example `waveshare_epaper_gdeh0154a07`: SSD1681, 200 x 200).
 
@@ -66,17 +59,16 @@ on the hub.
 |---|---|---|---|
 | DIN | D10 | P2.02 | MOSI of `spi00` |
 | CLK | D8 | P2.01 | SCK of `spi00` |
-| CS | D2 | P1.06 | chip select, active low |
-| DC | D3 | P1.07 | data/command |
+| CS | D3 | P1.07 | chip select, active low |
+| DC | D2 | P1.06 | data/command |
 | RST | D6 | P2.08 | reset, active low |
 | BUSY | D7 | P2.07 | busy, active high |
 
 - The display has no data line to the node. `spi00` has no MISO: D9 (P2.04, MISO in the board
-  file) is the HAT supply.
+  file) is free.
 - D6/D7: the board file has `uart21` on with TX = D6 and RX = D7 (VERIFIED:
   `xiao_nrf54l15_nrf54l15_cpuapp.dts`, `xiao_nrf54l15-pinctrl.dtsi`). The overlay switches it off.
-  The console is `uart20` (SAMD11). 2026-12-16: with `uart21` on, a full refresh took 20 ms
-  (the driver did not wait for BUSY) and the panel showed nothing.
+  The console is `uart20` (SAMD11).
 - Second I2C bus `i2c30`: D12 (SDA, P0.04) and D11 (SCL, P0.03), pads on the back of the
   XIAO. DS2482-100 with 2 DS18B20. The Zephyr DS2484 driver operates it: it uses only commands
   that the DS2482-100 also has (VERIFIED: `zephyr/drivers/w1/w1_ds2484.c`; test 2026-12-05).
@@ -88,11 +80,16 @@ VERIFIED: D-pin to port mapping in `boards/seeed/xiao_nrf54l15/seeed_xiao_connec
 
 ## Light (BH1750)
 
+Node 2 has no BH1750 since 2026-12-22.
+
 - One measurement each interval, one-time mode, high resolution (Zephyr driver default).
 - Radio: illuminance (0x05, 0.01 lx) with layout bit 8 (`../protocol/README.md`). Without a
   ready BH1750 at start: not in the layout.
 
 ## Real-time clock (PCF8563)
+
+No node has a PCF8563 since 2026-12-22. The code stays: it operates if the devicetree has a
+node with the label `pcf8563`.
 
 - The PCF8563 keeps UTC. The node writes the time of the hub into it: at the first time reply
   after the start, then at most once per hour.
@@ -140,11 +137,11 @@ VERIFIED: D-pin to port mapping in `boards/seeed/xiao_nrf54l15/seeed_xiao_connec
 - Framebuffer format from `display_get_capabilities()` at start (`fb.c` has both, host test):
   - Sharp ls0xx: one row after the other, least significant bit = left pixel, 1 = white
     (VERIFIED 2026-12-05 with `rk lcdtest drv`).
-  - SSD16xx: `PIXEL_FORMAT_MONO10` (1 = black), `SCREEN_INFO_MONO_VTILED` (one byte = 8
-    pixels on top of each other, byte index = (y / 8) x width + x), `SCREEN_INFO_MONO_MSB_FIRST`
-    (bit 7 = the top pixel). VERIFIED: `zephyr/drivers/display/ssd16xx.c`,
-    `ssd16xx_get_capabilities()`. ASSUMPTION: the meaning of VTILED and MSB_FIRST as written
-    here (`include/zephyr/drivers/display.h`); the test on the panel shows it.
+  - SSD16xx: `SCREEN_INFO_MONO_VTILED` (one byte = 8 pixels on top of each other, byte index =
+    (y / 8) x width + x), `SCREEN_INFO_MONO_MSB_FIRST` (bit 7 = the top pixel), 1 = white. The
+    driver gives `PIXEL_FORMAT_MONO10` (1 = black), but it sends the bytes without a change and
+    the panel shows 1 as white. VERIFIED 2026-12-22 on the panel: before the change, the
+    picture was white on black. Now it is black on white and the orientation is correct.
 - Layout (200 x 200 pixels, e-paper):
   - time HH:MM, 40x64 pixels for each character (full width).
   - date DD.MM.YYYY on the left, battery symbol with 4 bars and the percent on the right.
@@ -157,8 +154,13 @@ VERIFIED: D-pin to port mapping in `boards/seeed/xiao_nrf54l15/seeed_xiao_connec
   - Only when the picture changes (compared with the last written picture).
   - Partial refresh (devicetree profile `partial`). Each 30th refresh and the first one is a
     full refresh (`display_blanking_on()`, write, `display_blanking_off()`), against ghost
-    images. ASSUMPTION: 30 is sufficient (Waveshare: full refresh after some partial
-    refreshes; test on the panel).
+    images. VERIFIED 2026-12-22: no ghost images and no pale text after 20 fast refreshes.
+  - The profile `partial` has the waveform of Waveshare (`boards/LICENSE.waveshare`). With the
+    waveform in the OTP of the panel, black became almost white after 20 refreshes (VERIFIED
+    2026-12-22). A partial refresh takes 0.6 s (OTP: 0.27 s).
+  - After a partial refresh, `display.c` writes the image into the RAM for the old image (0x26).
+    The driver of NCS v3.4.3 does not do this. ASSUMPTION: necessary (GxEPD2 does it for this
+    panel; not tested one by one).
   - `rk seconds on` has no effect: an e-paper display does not refresh each second.
 - Update of the Sharp display: each minute, or each second with `rk seconds on`.
 - Time: from the hub (`../protocol/README.md`, "Time reply") or from the PCF8563 (README
@@ -310,6 +312,50 @@ counters" (layout bit 12). Each node sends both.
   - Not tested: the picture on the panel (orientation, bit order), the partial refresh against
     ghost images, D9 as the supply of the HAT (the sensors answered before D9 was set too).
 
+- 2026-12-22, e-paper module of node 2 on an ESP32 (VERIFIED, `epd-test`, not in this
+  repository): the module is good. BUSY is high for 0.33 ms after a reset, 1.8 ms after 0x12
+  and 3.5 s for each full refresh. Thomas saw all four images.
+- 2026-12-22, node 2 without the Logger HAT, breadboard and jumper cables (VERIFIED,
+  `rk epdtest`): with CS = D2 and DC = D3, commands arrived but data bytes did not
+  (`no_data`), and the panel showed random dots. With CS = D3 and DC = D2: `ok`. The two
+  lines are the other way on the cable. The devicetree now agrees with the cable.
+  - The time "full (last 21 ms)" in `rk status` is not a fault. `display_blanking_off()` of
+    the SSD16xx driver starts the refresh and does not wait for BUSY (VERIFIED:
+    `ssd16xx_blanking_off()`). The good display has the same 21 ms. Thus the 20 ms of
+    2026-12-16 did not show a fault.
+  - The cause of 2026-12-16 is not known. ASSUMPTION: the same two lines.
+  - The display shows time, date, battery and sensor values, solid black on white (VERIFIED,
+    Thomas).
+
+## Display test (`rk epdtest`)
+
+The test uses the lines of the display directly, not the display driver:
+
+1. Stop the redraw. Wait for the end of a refresh (10 s maximum).
+2. Read BUSY with the internal pull-up, then with the internal pull-down.
+3. Send a pulse on RST. Measure how long BUSY is high.
+4. Send 0x12 (software reset). Measure how long BUSY is high.
+5. Send 0x22 with the data byte 0xc0 (supply on, no refresh), then 0x20. Measure BUSY. If the
+   data byte does not arrive, the controller uses the reset value 0xff and does a full refresh
+   (3.5 s). Thus a time of 1 s or more shows that the DC line is defective.
+6. Show black, then white. Measure BUSY for each refresh.
+7. Print one `result=` line. The redraw stays off until `kernel reboot cold`, because the
+   controller lost the settings of the driver.
+
+The test reads BUSY without a pause for the first edge, because the pulse after a reset is only
+0.33 ms.
+
+| Result | Condition | Examine |
+|---|---|---|
+| `busy_open` | BUSY follows the pull resistor | BUSY line, VCC, GND |
+| `busy_stuck` | BUSY is high for the full time limit | BUSY line |
+| `no_answer` | BUSY is never high | VCC, GND, RST (must be 3.3 V) |
+| `no_reset` | BUSY is high after 0x12, but not after the pulse on RST | RST line |
+| `no_command` | BUSY is high after the pulse on RST, but not after 0x12 | DIN, CLK, CS, DC |
+| `no_data` | BUSY is high for 1 s or more after 0x22 0xc0, 0x20 | DC line, CS and DC interchanged |
+| `no_refresh` | a refresh is shorter than 200 ms | DIN, CLK, CS, DC, supply |
+| `ok` | all steps are satisfactory | the image on the panel |
+
 ## Console (Zephyr shell)
 
 | Command | Function |
@@ -325,6 +371,8 @@ counters" (layout bit 12). Each node sends both.
 | `rk capacity <mAh>` | capacity of the cell (saved) |
 | `rk iaq ulp\|lp\|save` | BSEC sample period 300 s or 3 s (saved, restart), save the BSEC state now |
 | `rk lcdtest white\|black\|stripes\|drv\|resume [rev] [cslow]` | Sharp display diagnosis (only with `sharp_lcd` in the devicetree): raw commands past the driver (`drv`: through the driver); stops the redraw until `resume` |
+| `rk epdtest` | e-paper test with a result line (see "Display test"); stops the redraw until a restart |
+| `rk epdpartial <n>` | n fast refreshes of the current picture with a small change, to find pale text and ghost images |
 | `i2c scan i2c@c8000` | devices on the sensor bus (Zephyr I2C shell) |
 
 ## Test

@@ -69,3 +69,16 @@ int nl_reset_code(uint32_t cause);
 bool nl_bsec_save_due(int accuracy, int saved_accuracy, int64_t since_save_ms, int64_t period_ms);
 // one hour or more since last_ms (wear counters, README "Node status and wear counters")
 bool nl_hour_due(int64_t last_ms, int64_t now_ms);
+
+// e-paper test (README "Display test"): time that BUSY was high, 0 = never high
+#define NL_EPD_TIMEOUT (-1)          // BUSY was high for the full time limit
+#define NL_EPD_REFRESH_MIN_US 200000
+#define NL_EPD_POWER_MAX_US 1000000
+typedef struct {
+    int pull_up, pull_down;          // BUSY level with the internal pull resistor
+    int64_t reset_us, swreset_us;    // after the pulse on RST, after 0x12
+    int64_t power_us;                // after 0x22 0xc0, 0x20: short if the data byte arrives
+    int64_t refresh_us[2];           // black, white
+} nl_epd_meas_t;
+// name of the result
+const char *nl_epd_result(const nl_epd_meas_t *m);

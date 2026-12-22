@@ -35,3 +35,6 @@ void display_update(const disp_data_t *d);
 void display_stats(uint32_t *full, uint32_t *partial, int64_t *full_ms, int64_t *partial_ms);
 // stop or restart the redraw (src/lcdtest.c)
 void display_hold(bool hold);
+// n partial refreshes of the current picture with a small square that changes (test for ghost
+// images and faded text)
+void display_test_partial(int n);

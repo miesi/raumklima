@@ -9,6 +9,7 @@
 #include <string.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/display.h>
+#include <zephyr/drivers/mipi_dbi.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
@@ -36,6 +37,7 @@ static K_SEM_DEFINE(wake, 0, 1);
 static disp_data_t data = {.batt_pct = -1};
 static bool show_seconds;
 static volatile bool hold;
+static volatile int test_left;       // rk epdpartial: refreshes that are left
 static bool epd;                     // e-paper: refresh only on a change, partial / full
 static uint8_t fbuf[W * H / 8];
 static uint8_t shown[W * H / 8];     // e-paper: the last written picture
@@ -63,6 +65,28 @@ static void battery(int x, int y, int pct)
     text(&font_s, x + 36 - (int)strlen(str) * 10, y + 18, str);
 }
 
+#if DT_NODE_EXISTS(DT_NODELABEL(epd))
+// Write the image into the RAM for the old image (0x26). The panel compares the two RAMs in a
+// partial refresh. The driver of NCS v3.4.3 writes 0x26 only for a full refresh. The RAM window
+// and the RAM pointer are as the driver set them (full image).
+static int write_old_image(void)
+{
+    static const struct device *const mipi = DEVICE_DT_GET(DT_PARENT(DT_NODELABEL(epd)));
+    static const struct mipi_dbi_config dbi = {
+        .mode = MIPI_DBI_MODE_SPI_4WIRE,
+        .config = MIPI_DBI_SPI_CONFIG_DT(DT_NODELABEL(epd), SPI_OP_MODE_MASTER | SPI_WORD_SET(8), 0),
+    };
+    int r = mipi_dbi_command_write(mipi, &dbi, 0x26, fbuf, sizeof(fbuf));
+    mipi_dbi_release(mipi, &dbi);
+    return r;
+}
+#else
+static int write_old_image(void)
+{
+    return 0;
+}
+#endif
+
 static void flush(void)
 {
     struct display_buffer_descriptor d = {.buf_size = sizeof(fbuf), .width = W, .height = H, .pitch = W};
@@ -87,6 +111,9 @@ static void flush(void)
         r = r ? r : r2;
     } else {
         r = display_write(dev, 0, 0, &d, fbuf);   // partial refresh (profile "partial")
+        if (r == 0) {
+            r = write_old_image();
+        }
     }
     if (r) {
         LOG_ERR("event=write_failed result=%d full=%d", r, full);
@@ -95,7 +122,8 @@ static void flush(void)
     memcpy(shown, fbuf, sizeof(fbuf));
     have_shown = true;
     refreshes = full ? 0 : refreshes + 1;
-    // the SSD16xx driver waits for BUSY: a refresh of about 0 ms means BUSY never went high
+    // full: only the time to write the image, because display_blanking_off() does not wait for
+    // BUSY. Test of BUSY: rk epdtest
     if (full) {
         n_full++;
         last_full_ms = k_uptime_get() - t0;
@@ -221,6 +249,9 @@ static int64_t render(void)
     if (st) {
         text(&font_s, 0, H - 16, st);
     }
+    if (test_left & 1) {
+        fb_fill(&fb, W - 8, H - 8, W - 1, H - 1, true);   // rk epdpartial: a square that changes
+    }
     flush();
 
     // next wake: the next second or minute boundary of the shown clock
@@ -235,6 +266,10 @@ static void thread_fn(void *a, void *b, void *c)
 {
     for (;;) {
         int64_t wait = hold ? 1000 : render();
+        if (test_left > 0 && !hold) {
+            test_left--;
+            wait = 100;
+        }
         k_sem_take(&wake, K_MSEC(wait));
     }
 }
@@ -254,7 +289,7 @@ int display_start(bool seconds)
     epd = (caps.screen_info & SCREEN_INFO_EPD) != 0;
     if (caps.current_pixel_format == PIXEL_FORMAT_MONO10 && (caps.screen_info & SCREEN_INFO_MONO_VTILED) &&
         (caps.screen_info & SCREEN_INFO_MONO_MSB_FIRST)) {
-        fb.fmt = FB_VTILED_MSB_BLACK1;
+        fb.fmt = FB_VTILED_MSB_WHITE1;
     } else if (caps.current_pixel_format == PIXEL_FORMAT_MONO01 && !(caps.screen_info & SCREEN_INFO_MONO_VTILED)) {
         fb.fmt = FB_ROWS_LSB_WHITE1;   // ls0xx (VERIFIED 2026-12-05)
     } else {
@@ -283,6 +318,12 @@ void display_stats(uint32_t *full, uint32_t *partial, int64_t *full_ms, int64_t 
 void display_hold(bool h)
 {
     hold = h;
+    k_sem_give(&wake);
+}
+
+void display_test_partial(int n)
+{
+    test_left = n;
     k_sem_give(&wake);
 }
 

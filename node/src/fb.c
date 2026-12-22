@@ -9,13 +9,13 @@ int fb_size(const fb_t *f)
 
 void fb_clear(fb_t *f)
 {
-    memset(f->buf, f->fmt == FB_VTILED_MSB_BLACK1 ? 0x00 : 0xFF, (size_t)fb_size(f));
+    memset(f->buf, 0xFF, (size_t)fb_size(f));
 }
 
-// byte and bit mask of a pixel; the bit value 1 means black for FB_VTILED_MSB_BLACK1
+// byte and bit mask of a pixel; the bit value 1 means white in the two formats
 static uint8_t *at(const fb_t *f, int x, int y, uint8_t *m)
 {
-    if (f->fmt == FB_VTILED_MSB_BLACK1) {
+    if (f->fmt == FB_VTILED_MSB_WHITE1) {
         *m = (uint8_t)(0x80u >> (y % 8));
         return &f->buf[(y / 8) * f->w + x];
     }
@@ -30,15 +30,13 @@ void fb_px(fb_t *f, int x, int y, bool black)
     }
     uint8_t m;
     uint8_t *b = at(f, x, y, &m);
-    bool set = f->fmt == FB_VTILED_MSB_BLACK1 ? black : !black;
-    *b = set ? (uint8_t)(*b | m) : (uint8_t)(*b & ~m);
+    *b = black ? (uint8_t)(*b & ~m) : (uint8_t)(*b | m);
 }
 
 bool fb_get(const fb_t *f, int x, int y)
 {
     uint8_t m;
-    bool set = (*at(f, x, y, &m) & m) != 0;
-    return f->fmt == FB_VTILED_MSB_BLACK1 ? set : !set;
+    return (*at(f, x, y, &m) & m) == 0;
 }
 
 void fb_fill(fb_t *f, int x0, int y0, int x1, int y1, bool black)

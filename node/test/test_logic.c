@@ -1,5 +1,6 @@
 // Host test for src/nodelogic.c (battery percent, display time state). Run: tools/test_host.sh
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 
 #include "fb.h"
@@ -110,19 +111,19 @@ int main(void)
     CHECK(fb_get(&g2, 0, 0) && fb_get(&g2, 1, 1) && !fb_get(&g2, 0, 2) && fb_get(&g2, 2, 14) && fb_get(&g2, 3, 15),
           "scaled pixels");
 
-    // SSD16xx format: 8 pixels on top of each other in one byte, bit 7 = top, 1 = black
+    // SSD16xx format: 8 pixels on top of each other in one byte, bit 7 = top, 1 = white (panel, 2026-12-22)
     uint8_t vb[16 * 16 / 8];
-    fb_t v = {vb, 16, 16, FB_VTILED_MSB_BLACK1};
+    fb_t v = {vb, 16, 16, FB_VTILED_MSB_WHITE1};
     CHECK(fb_size(&v) == 32, "size %d", fb_size(&v));
     fb_clear(&v);
-    CHECK(vb[0] == 0x00 && vb[31] == 0x00, "clear: 0 = white");
+    CHECK(vb[0] == 0xff && vb[31] == 0xff, "clear: 1 = white");
     fb_px(&v, 0, 0, true);    // byte 0, bit 7
     fb_px(&v, 3, 9, true);    // byte (9 / 8) * 16 + 3 = 19, bit 7 - 1 = 6
     fb_px(&v, 15, 7, true);   // byte 15, bit 0
-    CHECK(vb[0] == 0x80 && vb[19] == 0x40 && vb[15] == 0x01, "vtiled %02x %02x %02x", vb[0], vb[19], vb[15]);
+    CHECK(vb[0] == 0x7f && vb[19] == 0xbf && vb[15] == 0xfe, "vtiled %02x %02x %02x", vb[0], vb[19], vb[15]);
     CHECK(fb_get(&v, 3, 9) && !fb_get(&v, 3, 8), "vtiled get");
     fb_px(&v, 3, 9, false);
-    CHECK(vb[19] == 0x00, "vtiled white");
+    CHECK(vb[19] == 0xff, "vtiled white");
     CHECK(fb_size(&f) == 8, "rows size");
 
     // BSEC values into count objects (protocol/README.md "BME680 with BSEC")
@@ -178,6 +179,35 @@ int main(void)
 
     // hourly save of the wear counters
     CHECK(!nl_hour_due(0, 3599999) && nl_hour_due(0, 3600000), "hour");
+
+    // result of the e-paper test (README "Display test"); values measured 2026-12-22 on an ESP32
+    const nl_epd_meas_t good = {.reset_us = 333, .swreset_us = 1785, .power_us = 80000,
+                                .refresh_us = {3466000, 3476000}};
+    nl_epd_meas_t e = good;
+    CHECK(strcmp(nl_epd_result(&e), "ok") == 0, "epd ok");
+    e.pull_up = 1;
+    CHECK(strcmp(nl_epd_result(&e), "busy_open") == 0, "epd open line");
+    e.pull_down = 1;
+    CHECK(strcmp(nl_epd_result(&e), "ok") == 0, "epd line driven high at the start");
+    e = good;
+    e.reset_us = NL_EPD_TIMEOUT;
+    CHECK(strcmp(nl_epd_result(&e), "busy_stuck") == 0, "epd stuck after reset");
+    e = good;
+    e.refresh_us[1] = NL_EPD_TIMEOUT;
+    CHECK(strcmp(nl_epd_result(&e), "busy_stuck") == 0, "epd stuck in refresh");
+    e = (nl_epd_meas_t){0};
+    CHECK(strcmp(nl_epd_result(&e), "no_answer") == 0, "epd no answer");
+    e = good;
+    e.reset_us = 0;
+    CHECK(strcmp(nl_epd_result(&e), "no_reset") == 0, "epd RST line");
+    e = (nl_epd_meas_t){.reset_us = 333};
+    CHECK(strcmp(nl_epd_result(&e), "no_command") == 0, "epd SPI lines");
+    e = good;
+    e.power_us = 3466000;
+    CHECK(strcmp(nl_epd_result(&e), "no_data") == 0, "epd DC line");
+    e = good;
+    e.refresh_us[0] = 20000;
+    CHECK(strcmp(nl_epd_result(&e), "no_refresh") == 0, "epd short refresh");
 
     printf("%s (%d failures)\n", fails ? "FAILED" : "all tests passed", fails);
     return fails ? 1 : 0;

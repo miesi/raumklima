@@ -151,3 +151,32 @@ bool nl_hour_due(int64_t last_ms, int64_t now_ms)
 {
     return now_ms - last_ms >= 3600LL * 1000;
 }
+
+const char *nl_epd_result(const nl_epd_meas_t *m)
+{
+    const int64_t *r = m->refresh_us;
+    if (m->pull_up == 1 && m->pull_down == 0) {
+        return "busy_open";
+    }
+    if (m->reset_us == NL_EPD_TIMEOUT || m->swreset_us == NL_EPD_TIMEOUT ||
+        m->power_us == NL_EPD_TIMEOUT || r[0] == NL_EPD_TIMEOUT ||
+        r[1] == NL_EPD_TIMEOUT) {
+        return "busy_stuck";
+    }
+    if (m->reset_us == 0 && m->swreset_us == 0 && r[0] == 0 && r[1] == 0) {
+        return "no_answer";
+    }
+    if (m->reset_us == 0) {
+        return "no_reset";
+    }
+    if (m->swreset_us == 0) {
+        return "no_command";
+    }
+    if (m->power_us >= NL_EPD_POWER_MAX_US) {
+        return "no_data";
+    }
+    if (r[0] < NL_EPD_REFRESH_MIN_US || r[1] < NL_EPD_REFRESH_MIN_US) {
+        return "no_refresh";
+    }
+    return "ok";
+}

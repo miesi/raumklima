@@ -1,14 +1,14 @@
 // Monochrome framebuffer (no Zephyr; host test test/test_logic.c), two formats (README "Display"):
 // - FB_ROWS_LSB_WHITE1 (Sharp ls0xx, VERIFIED 2026-12-05 with "rk lcdtest drv"): one row after
 //   the other, the least significant bit is the left pixel, 1 = white.
-// - FB_VTILED_MSB_BLACK1 (SSD16xx): one byte = 8 pixels on top of each other, byte index
-//   (y / 8) * w + x, bit 7 = the top pixel, 1 = black.
+// - FB_VTILED_MSB_WHITE1 (SSD16xx): one byte = 8 pixels on top of each other, byte index
+//   (y / 8) * w + x, bit 7 = the top pixel, 1 = white (VERIFIED 2026-12-22 on the panel).
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
 
-typedef enum { FB_ROWS_LSB_WHITE1 = 0, FB_VTILED_MSB_BLACK1 } fb_fmt_t;
+typedef enum { FB_ROWS_LSB_WHITE1 = 0, FB_VTILED_MSB_WHITE1 } fb_fmt_t;
 
 typedef struct {
     uint8_t *buf;
