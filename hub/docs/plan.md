@@ -579,8 +579,10 @@ Spec:
   (ASSUMPTION: usual value of NOR flash; the datasheet of the flash chip was not read).
 - Test 2026-12-20: `hub.nvs_erases` 25 (4 for each of the 6 sectors), `hub.display_full`
   and `hub.display_partial` in `show status`; system page "E-paper life", "NVS erases 25 (4
-  per sector)". Open: the hourly save of `epd_life` is not seen yet (each test opened the
-  serial port and reset the hub before one hour).
+  per sector)". Hourly save (VERIFIED in the syslog, without the serial port, which resets
+  the hub): `2026-12-20T21:29:00.615Z ... ui: event=epd_life_saved full=5 partial=125`, hub
+  uptime without a reset in Carbon. The save of one hour before (20:29 UTC) was lost: the
+  Mac with the syslog receiver was in sleep (UDP).
 - The UI page buffers (5 KB) are in PSRAM: with them in internal RAM, the system page showed
   16 kB internal heap free; in PSRAM, `show status` showed 22999 bytes free.
 - Rate (calculation, not measured): the display changes each minute (clock), that is 1440

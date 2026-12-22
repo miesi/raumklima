@@ -259,8 +259,11 @@ counters" (layout bit 12). Each node sends both.
     bytes of advertising data ("adv or scan rsp data too large (82 > max 62)"). Fixed:
     `MAX_DATA = RK_OBJ_BYTES_MAX`, `rk_selftest()` sends the largest packet there and back,
     `CONFIG_BT_CTLR_ADV_DATA_LEN_MAX=109`.
-  - Open: the hourly save of `rk/wear` and the BSEC save when the accuracy goes up are not
-    seen yet (they need 1 hour and a change of the accuracy).
+  - Saves (VERIFIED 2026-12-20 with the Carbon values of the hub, `bad.nvm_writes`,
+    `bad_bme690.iaq_accuracy`, `bad.uptime_s`): uptime 730 s: 1 write (counter at start);
+    uptime 1817 s: accuracy 0 to 1 and 2 writes (BSEC state); uptime 3690 s: 3 writes
+    (`rk/wear`, `rk status`: "saved 800 s"). The log lines `event=state_saved` and
+    `event=wear_saved` are not on the console (INF lines are not shown there).
 
 ## Found on the hardware (2026-12-04)
 
