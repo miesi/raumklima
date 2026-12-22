@@ -1,5 +1,7 @@
 #include "nodelogic.h"
 
+#include <stdio.h>
+
 #define NO_HUB_S 3600       // docs/plan.md: notice after 3600 s without the primary hub
 #define EXPIRE_S 86400      // ... and the time for 24 h more at most
 
@@ -179,4 +181,13 @@ const char *nl_epd_result(const nl_epd_meas_t *m)
         return "no_refresh";
     }
     return "ok";
+}
+
+void nl_iaq_text(char *s, size_t len, float iaq, int accuracy)
+{
+    if (accuracy <= 0) {
+        snprintf(s, len, "IAQ -- (0/3)");
+    } else {
+        snprintf(s, len, "IAQ %.0f (%d/3)", (double)iaq, accuracy);
+    }
 }

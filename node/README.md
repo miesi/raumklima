@@ -147,6 +147,8 @@ node with the label `pcf8563`.
   - date DD.MM.YYYY on the left, battery symbol with 4 bars and the percent on the right.
   - one air sensor (SHT4x, else BME280, else BME680): temperature and humidity (15x24).
   - pressure and light (10x16).
+  - IAQ and its accuracy, for example "IAQ 57 (1/3)" (10x16). Accuracy 0 (run-in): "--". Not
+    shown with three DS18B20 (no space).
   - the DS18B20, two in each line (10x16).
   - last line: status (no time, no hub, RTC, two hubs).
 - A display less than 200 pixels wide (Sharp, 144 x 168): time 20x32, other lines as before.

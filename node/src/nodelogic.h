@@ -2,6 +2,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <time.h>
 
@@ -82,3 +83,6 @@ typedef struct {
 } nl_epd_meas_t;
 // name of the result
 const char *nl_epd_result(const nl_epd_meas_t *m);
+
+// "IAQ 57 (1/3)": value and accuracy. Accuracy 0 (run-in): "--", because the value has no meaning
+void nl_iaq_text(char *s, size_t len, float iaq, int accuracy);

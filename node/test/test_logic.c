@@ -180,6 +180,15 @@ int main(void)
     // hourly save of the wear counters
     CHECK(!nl_hour_due(0, 3599999) && nl_hour_due(0, 3600000), "hour");
 
+    // IAQ line of the display (README "Display"): 20 characters maximum
+    char iq[21];
+    nl_iaq_text(iq, sizeof(iq), 0.0f, 0);
+    CHECK(strcmp(iq, "IAQ -- (0/3)") == 0, "run-in: no value: %s", iq);
+    nl_iaq_text(iq, sizeof(iq), 56.6f, 1);
+    CHECK(strcmp(iq, "IAQ 57 (1/3)") == 0, "accuracy 1: %s", iq);
+    nl_iaq_text(iq, sizeof(iq), 500.0f, 3);
+    CHECK(strcmp(iq, "IAQ 500 (3/3)") == 0, "highest value: %s", iq);
+
     // result of the e-paper test (README "Display test"); values measured 2026-12-22 on an ESP32
     const nl_epd_meas_t good = {.reset_us = 333, .swreset_us = 1785, .power_us = 80000,
                                 .refresh_us = {3466000, 3476000}};

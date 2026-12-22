@@ -614,6 +614,11 @@ static void update_display(void)
             disp.p_hpa = air[i].p_hpa;
         }
     }
+#ifdef RK_BSEC
+    disp.iaq_ok = iv_ok;
+    disp.iaq = iv.iaq;
+    disp.iaq_acc = iv.accuracy;
+#endif
     disp.n_ow = MIN(ow_used, DISP_OW_MAX);
     for (int i = 0; i < disp.n_ow; i++) {
         disp.ow_ok[i] = i < ow.n && ow.valid[i];

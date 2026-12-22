@@ -16,6 +16,9 @@ typedef struct {
     float p_hpa;
     bool lux_ok;               // BH1750
     float lux;
+    bool iaq_ok;               // BSEC result
+    float iaq;
+    int iaq_acc;               // 0..3
     int n_ow;
     bool ow_ok[DISP_OW_MAX];
     float ow_t[DISP_OW_MAX];

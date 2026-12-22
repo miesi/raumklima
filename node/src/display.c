@@ -183,6 +183,12 @@ static int64_t render(void)
             text(&font_s, 0, y, s);
             y += ROW;
         }
+        // no space for this line with a third DS18B20
+        if (d.iaq_ok && d.n_ow <= 2) {
+            nl_iaq_text(s, sizeof(s), d.iaq, d.iaq_acc);
+            text(&font_s, 0, y, s);
+            y += ROW;
+        }
         // DS18B20: two in each line
         for (int i = 0; i < d.n_ow && i < DISP_OW_MAX; i++) {
             if (d.ow_ok[i]) {
